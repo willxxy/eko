@@ -8,6 +8,6 @@ def pr_interval(ecg_path: str) -> float | None:
 def from_beats(beats) -> float | None:
     from .preprocessing import median
 
-    values = beats.intervals("ECG_P_Onsets", "ECG_R_Onsets")
+    values = beats.interval("pr")
     value = median(values, 80, 400)
     return round(value, 2) if value is not None else None

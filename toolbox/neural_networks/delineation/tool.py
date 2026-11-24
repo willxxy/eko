@@ -17,7 +17,9 @@ class Delineation(Tool):
 
     def load(self, args):
         if args.delineator_checkpoint is None:
-            raise ValueError("--delineator-checkpoint is required when delineation is enabled")
+            raise ValueError("--delineator-checkpoint is required for the delineation tool and "
+                             "R-U-Net measurements; use --delineator neurokit to measure "
+                             "without it")
         from .model import Delineator
 
         return Delineator(args.delineator_checkpoint, args.delineator_device)

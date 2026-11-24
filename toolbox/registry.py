@@ -4,7 +4,8 @@ from pathlib import Path
 import shutil
 
 from .leads import select_leads
-from .measurements.tool import BENCHMARK_MEASUREMENT, measurement_tool
+from .measurements.delineators import DELINEATORS, ENVIRONMENT
+from .measurements.tool import BENCHMARK_MEASUREMENT, Measurement, measurement_tool
 from .neural_networks.classification.tool import TOOL as classification
 from .neural_networks.delineation.tool import TOOL as delineation
 
@@ -24,6 +25,8 @@ ROOT = Path(__file__).resolve().parent
 def add_arguments(parser):
     parser.add_argument("--tools", nargs="*", choices=TOOLS, default=list(DEFAULT_TOOLS),
                         help=f"Default: {' '.join(DEFAULT_TOOLS)}. Use --tools alone to disable all.")
+    parser.add_argument("--delineator", choices=DELINEATORS, default=DELINEATORS[0],
+                        help="Measurement delineation: runet (default) or ECG-Agent's neurokit")
     for tool in TOOLS.values():
         tool.add_arguments(parser)
 
@@ -36,14 +39,24 @@ class Toolbox:
             raise ValueError(f"--tools must be a list drawn from: {', '.join(TOOLS)}")
         if len(names) != len(set(names)):
             raise ValueError("--tools must not contain duplicates")
+        self.delineator = args.delineator
+        if self.delineator not in DELINEATORS:
+            raise ValueError(f"--delineator must be one of: {', '.join(DELINEATORS)}")
         leads = select_leads(getattr(args, "leads", None))
         selected = [TOOLS[name] for name in names]
-        self._tools = [(tool, tool.load(args)) for tool in selected]
+
+        # R-U-Net measurements need the delineation service, even with its prompt hidden.
+        services = list(selected)
+        measuring = any(isinstance(tool, Measurement) for tool in selected)
+        if self.delineator == "runet" and measuring and delineation not in services:
+            services.append(delineation)
+
+        self._tools = [(tool, tool.load(args)) for tool in services]
         self.prompt = "\n\n".join(tool.prompt_for(leads=leads) for tool in selected)
 
     def start(self, resources, workspace, runtime, *, sandbox):
         _stage((tool for tool, _ in self._tools), runtime)
-        environment = {}
+        environment = {ENVIRONMENT: self.delineator}
         for tool, state in self._tools:
             values = tool.start(state, resources, workspace, runtime, sandbox=sandbox)
             overlap = environment.keys() & values.keys()

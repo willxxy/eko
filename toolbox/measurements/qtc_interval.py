@@ -11,7 +11,7 @@ def qtc_interval(ecg_path: str) -> float | None:
 def from_beats(beats) -> float | None:
     from .preprocessing import median
 
-    qt_ms = beats.intervals("ECG_Q_Peaks", "ECG_T_Offsets")
+    qt_ms = beats.interval("qt")
     values = [qt / math.sqrt(rr) for qt, rr in zip(qt_ms, beats.rr_seconds) if 0 < rr < 2]
     value = median(values, 300, 600)
     return round(value, 2) if value is not None else None

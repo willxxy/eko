@@ -24,6 +24,12 @@ WAVES = {1: "P", 2: "QRS", 3: "T"}
 # semi-seg-ecg's HighpassFilter and LowpassFilter default order.
 FILTER_ORDER = 5
 
+# Background gaps this short split one wave; observed splits are one sample.
+MERGE_GAP_MS = 10
+
+# Shorter runs are fragments. Observed fragments last 12-16 ms; P, QRS, and T last longer.
+MIN_WAVE_MS = 30
+
 
 class BasicBlock(nn.Module):
     def __init__(self, inplanes: int, planes: int, stride: int, dilation: int) -> None:
@@ -210,22 +216,35 @@ class Delineator:
         if not np.isfinite(signal).all():
             raise ValueError(f"Lead {lead} contains nonfinite values")
         return {"lead": lead, "sampling_rate": rate,
-                "waves": wave_spans(self.labels(signal, rate))}
+                "waves": wave_spans(self.labels(signal, rate), rate)}
 
 
-def wave_spans(labels: np.ndarray) -> dict[str, list[list[int]]]:
+def wave_spans(labels: np.ndarray, rate: float) -> dict[str, list[list[int]]]:
     """Group runs of one class into inclusive [onset, offset] sample indices.
 
-    Drops runs cut off by either end of the recording.
+    Merges runs split by short background gaps, then drops fragments and runs cut off
+    by either end of the recording.
     """
     edges = np.flatnonzero(np.diff(labels)) + 1
     starts = np.concatenate(([0], edges))
     ends = np.concatenate((edges, [labels.size])) - 1
+    gap = MERGE_GAP_MS * rate / 1000
+    shortest = MIN_WAVE_MS * rate / 1000
 
-    spans = {wave: [] for wave in WAVES.values()}
+    runs = []
     for start, end in zip(starts, ends):
         wave = WAVES.get(int(labels[start]))
-        if wave and start > 0 and end < labels.size - 1:
+        if wave is None:
+            continue
+        if runs and runs[-1][0] == wave and start - runs[-1][2] - 1 <= gap:
+            runs[-1][2] = end
+        else:
+            runs.append([wave, start, end])
+
+    spans = {wave: [] for wave in WAVES.values()}
+    for wave, start, end in runs:
+        whole = start > 0 and end < labels.size - 1
+        if whole and end - start + 1 >= shortest:
             spans[wave].append([int(start), int(end)])
     return spans
 

@@ -53,6 +53,8 @@ The default provider is `sglang`. Every provider requires `--model`.
 Measurement and classification are enabled by default. Classification requires
 `--classifier-checkpoint`; use `--tools measurement` or bare `--tools` to omit it.
 Select measurements by name for separate calls, for example `--tools heart_rate qtc_interval`.
+Add `ecg_founder` with `--ecg-founder-checkpoint` for findings above 50% from
+[ECGFounder](https://github.com/PKUDigitalHealth/ECGFounder), a second 12-lead classifier.
 
 The pipeline is `host.py` (provider, sandbox) → `eko.py` (model → Python
 → result → model). `ui.py` handles the terminal. The model and its credentials

@@ -7,11 +7,13 @@ from .leads import select_leads
 from .measurements.delineators import DELINEATORS, ENVIRONMENT
 from .measurements.tool import BENCHMARK_MEASUREMENT, Measurement, measurement_tool
 from .neural_networks.classification.tool import TOOL as classification
+from .neural_networks.ecg_founder.tool import TOOL as ecg_founder
 from .neural_networks.delineation.tool import TOOL as delineation
 
 TOOLS = {
     "measurement": BENCHMARK_MEASUREMENT,
     "classification": classification,
+    "ecg_founder": ecg_founder,
     "delineation": delineation,
     "heart_rate": measurement_tool("heart_rate", "heart rate (bpm)"),
     "pr_interval": measurement_tool("pr_interval", "PR interval (ms)"),

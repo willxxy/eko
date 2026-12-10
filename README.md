@@ -53,6 +53,8 @@ The default provider is `sglang`. Every provider requires `--model`.
 Measurement and classification are enabled by default. Classification requires
 `--classifier-checkpoint`; use `--tools measurement` or bare `--tools` to omit it.
 Select measurements by name for separate calls, for example `--tools heart_rate qtc_interval`.
+Add `ecg_founder` with `--ecg-founder-checkpoint` for findings above 50% from
+[ECGFounder](https://github.com/PKUDigitalHealth/ECGFounder), a second 12-lead classifier.
 Add `delineation` with `--delineator-checkpoint` for R-U-Net P/QRS/T onsets and offsets
 ([ECG-Delineation](https://github.com/ELM-Research/ECG-Delineation)).
 Measurements use R-U-Net by default and also require `--delineator-checkpoint`;

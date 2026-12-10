@@ -1,0 +1,16 @@
+{
+  "dataset": "gustmd0121/12-lead-ecg-mtd-dataset",
+  "split": "test",
+  "run": {
+    "tools": [],
+    "ecg_image": true,
+    "output": "benchmark-results/12-lead/image/responses.jsonl"
+  },
+  "score": {
+    "reference_dataset": "gustmd0121/12-lead-ecg-mtd-dataset-gt",
+    "reference_split": "test",
+    "judge_model": "meta/muse-ember",
+    "responses": "benchmark-results/12-lead/image/responses.jsonl",
+    "output": "benchmark-results/12-lead/image/scores.jsonl"
+  }
+}

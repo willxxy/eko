@@ -1,0 +1,17 @@
+{
+  "dataset": "gustmd0121/single-lead-II-ecg-mtd-dataset",
+  "split": "test",
+  "leads": ["II"],
+  "run": {
+    "tools": [],
+    "ecg_image": true,
+    "output": "benchmark-results/single-lead-II/image/responses.jsonl"
+  },
+  "score": {
+    "reference_dataset": "gustmd0121/single-lead-II-ecg-mtd-dataset-gt",
+    "reference_split": "test",
+    "judge_model": "meta/muse-ember",
+    "responses": "benchmark-results/single-lead-II/image/responses.jsonl",
+    "output": "benchmark-results/single-lead-II/image/scores.jsonl"
+  }
+}

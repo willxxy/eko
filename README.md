@@ -111,6 +111,12 @@ Set `leads` in the experiment JSON, for example `["III", "V1"]`, or pass
 `--leads III V1` to override it. Omit the setting for all 12 leads, or pass
 `--leads all` to override a configured subset.
 
+Set `run.ecg_image` to `true` (or pass `--ecg-image`) to plot the selected leads
+on a fixed 12-lead ECG grid (leaving unselected panels blank) and pass the PNG
+directly to the agent once at turn 0. Any configured tools continue reading
+waveforms from `record.mat`. Use the `*-image-muse.json` configs for image-only
+runs.
+
 Eko zeros unselected channels before staging the ECG for the agent. The
 classifier uses the selected waveforms. Measurements use Lead II when selected,
 or the first selected lead in standard ECG order. Lead I-only and Lead II-only

@@ -1,0 +1,19 @@
+{
+  "dataset": "gustmd0121/single-lead-II-ecg-mtd-dataset",
+  "split": "test",
+  "leads": ["II"],
+  "run": {
+    "tools": ["measurement", "classification"],
+    "delineator": "neurokit",
+    "classifier": "w2v",
+    "ecg_image": true,
+    "output": "benchmark-results/single-lead-II/qwen3.8-27b-neurokit-w2v-image/responses.jsonl"
+  },
+  "score": {
+    "reference_dataset": "gustmd0121/single-lead-II-ecg-mtd-dataset-gt",
+    "reference_split": "test",
+    "judge_model": "meta/muse-ember",
+    "responses": "benchmark-results/single-lead-II/qwen3.8-27b-neurokit-w2v-image/responses.jsonl",
+    "output": "benchmark-results/single-lead-II/qwen3.8-27b-neurokit-w2v-image/scores.jsonl"
+  }
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from contextlib import ExitStack, suppress
 import json
 import os
@@ -97,8 +98,9 @@ class AgentProcess:
             self.proc.stdin.write(json.dumps(value, separators=(",", ":")) + "\n")
             self.proc.stdin.flush()
 
-    def send(self, text: str) -> None:
-        self.send_command({"type": "input", "content": [{"type": "text", "text": text}]})
+    def send(self, text: str, images: Sequence[core.Image] = ()) -> None:
+        parts = core.encode_message(core.Message("user", (core.Text(text), *images)))["content"]
+        self.send_command({"type": "input", "content": parts})
 
     def interrupt(self) -> None:
         self.send_command({"type": "interrupt"})

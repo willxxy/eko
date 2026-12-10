@@ -19,6 +19,7 @@ from rich.progress import track
 
 from .config import parse_args, save_settings
 from .data import append, iter_rows, load_cases, prepare_ecg, response_text
+from .plot import ecg_png
 
 console = Console(highlight=False)
 INSTRUCTION = """You are a world-renowned cardiac electrophysiologist. Respond directly to the user's latest question. Keep the answers concise. Interpret findings when relevant.
@@ -30,6 +31,7 @@ The file contains waveforms, not findings. {tool_instruction}
 End each completed user answer with <done/>.
 
 User: {query}"""
+IMAGE_PROMPT = "Here is the ECG plotted with {leads}."
 
 
 def instruction(tools, leads, query):
@@ -42,9 +44,9 @@ def instruction(tools, leads, query):
                               tool_prompts=tools.prompt)
 
 
-def answer(agent, events, prompt, timeout, max_steps):
+def answer(agent, events, prompt, timeout, max_steps, *, images=()):
     """Collect one answer and its execution trace."""
-    agent.send(prompt)
+    agent.send(prompt, images=images)
     deadline = time.monotonic() + timeout
     trace = []
     evidence = []
@@ -114,7 +116,9 @@ def run_case(case, ecg_dir, factory, tools, args):
             workspace, runtime = directory / "workspace", directory / "runtime"
             workspace.mkdir()
             runtime.mkdir()
-            prepare_ecg(ecg_dir, case["ecg_file"], workspace / "record.mat", leads=args.leads)
+            signal = prepare_ecg(ecg_dir, case["ecg_file"], workspace / "record.mat", leads=args.leads)
+            opening_image = (core.Image("image/png", ecg_png(signal, args.leads))
+                             if args.ecg_image else None)
             sandbox = args.execution == "sandbox"
             tool_env = tools.start(resources, workspace, runtime, sandbox=sandbox)
             server = host.ModelServer(runtime / "model.sock", factory)
@@ -132,7 +136,11 @@ def run_case(case, ecg_dir, factory, tools, args):
             leads = describe_leads(args.leads)
             for index, query in enumerate(case["user_turns"]):
                 prompt = instruction(tools, leads, query)
-                result = answer(agent, events, prompt, args.turn_timeout, args.max_steps)
+                images = ()
+                if index == 0 and opening_image is not None:
+                    prompt = f"{prompt}\n\n{IMAGE_PROMPT.format(leads=leads)}"
+                    images = (opening_image,)
+                result = answer(agent, events, prompt, args.turn_timeout, args.max_steps, images=images)
                 turn = {"turn": index, "query": query, **result}
                 record["turns"].append(turn)
                 if args.max_samples is not None:
@@ -156,6 +164,8 @@ def main():
     parser.add_argument("--max-tokens", type=int, default=4096,
                         help="Output tokens per model step (ECG-Agent default: 512)")
     add_tool_arguments(parser)
+    parser.add_argument("--ecg-image", action=argparse.BooleanOptionalAction, default=False,
+                        help="Pass a plotted PNG of the selected ECG leads to the agent at turn 0")
     parser.add_argument("--execution", choices=("sandbox", "local"), default="sandbox")
     parser.add_argument("--turn-timeout", type=float, default=300,
                         help="Seconds per user turn, including all actions")
@@ -163,6 +173,8 @@ def main():
                         help="Model responses allowed per user turn")
     parser.add_argument("--python-timeout", type=float, default=core.PYTHON_TIMEOUT)
     args = parse_args(parser, "run")
+    if not isinstance(args.ecg_image, bool):
+        parser.error("--ecg-image must be a boolean")
     if args.turn_timeout <= 0 or args.python_timeout <= 0 or args.max_steps <= 0:
         parser.error("--turn-timeout, --python-timeout, and --max-steps must be positive")
     args.ecg_dir = args.ecg_dir.expanduser().resolve()
@@ -173,6 +185,8 @@ def main():
     settings = {key: value for key, value in vars(args).items() if key not in ("config", "output")}
     settings.update(history="generated", temperature=0.0,
                     instruction=instruction(tools, "{leads}", "{query}"))
+    if args.ecg_image:
+        settings["image_prompt"] = IMAGE_PROMPT
     save_settings(args.output, settings)
     cases = load_cases(args.dataset, args.split, args.max_samples)
     previous = {row["case_id"]: row.get("status") for row in iter_rows(args.output, missing_ok=True)}

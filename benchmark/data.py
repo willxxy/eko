@@ -125,3 +125,4 @@ def prepare_ecg(ecg_dir, ecg_file, destination, *, leads=None):
     record = {"feats": signal, "curr_sample_rate": int(rate),
               "measurement_lead": measurement_lead(leads)}
     savemat(destination, record)
+    return signal

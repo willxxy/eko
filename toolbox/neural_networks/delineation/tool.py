@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-from ...base import Tool
 from ...leads import measurement_lead
+from ..service import ModelTool
 
 
-class Delineation(Tool):
+class Delineation(ModelTool):
     def prompt_for(self, *, leads):
         return self.prompt.format(lead=measurement_lead(leads))
 
@@ -24,18 +24,10 @@ class Delineation(Tool):
 
         return Delineator(args.delineator_checkpoint, args.delineator_device)
 
-    def start(self, state, resources, workspace, runtime, *, sandbox):
-        from .service import DelineatorServer
-
-        service = DelineatorServer(runtime / "delineator.sock", state, workspace, sandbox=sandbox)
-        service.start()
-        resources.callback(service.close)
-        endpoint = Path("/run/eko") if sandbox else runtime
-        return {"EKO_DELINEATOR": str(endpoint / "delineator.sock")}
-
 
 TOOL = Delineation(
-    files=("leads.py", "neural_networks/delineation/__init__.py",
+    files=("leads.py", "neural_networks/client.py",
+           "neural_networks/delineation/__init__.py",
            "neural_networks/delineation/ecg_delineator.py"),
     prompt="""To locate P, QRS, and T wave onsets and offsets in lead {lead}.
 Each wave is an inclusive [onset, offset] pair of sample indices at sampling_rate, so its
@@ -45,4 +37,6 @@ are omitted, so P, QRS, and T lists may not align by position:
 from toolbox.neural_networks.delineation import ecg_delineator
 print(ecg_delineator('record.mat', lead='{lead}'))
 ```""",
+    socket_name="delineator.sock",
+    env_var="EKO_DELINEATOR",
 )

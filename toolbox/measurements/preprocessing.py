@@ -6,27 +6,42 @@ import os
 from pathlib import Path
 from typing import ClassVar
 
-from joblib import Memory
-import neurokit2 as nk
 import numpy as np
 
 from ..leads import DEFAULT_MEASUREMENT_LEAD, LEADS
 from ..record import load_record
-from .delineators import DELINEATORS, ENVIRONMENT
-
-cache_dir = Path.cwd() / ".eko-cache"
-cache_dir.mkdir(mode=0o700, exist_ok=True)
-cache = Memory(cache_dir / "measurements", verbose=0)
 
 # ECG-Agent's kept values (ms) per measurement. RR bounds heart rate.
 ECG_AGENT_RANGES = {"rr": (300, 2000), "pr": (80, 400), "qrs": (80, 240), "qtc": (300, 600)}
 
 # Eko sets the run's delineator. Outside Eko, NeuroKit needs no host service.
+DELINEATOR_ENV = "EKO_MEASUREMENT_DELINEATOR"
 STANDALONE_DELINEATOR = "neurokit"
 
+_cache = None
+_cache_dir = None
+_delineate_cached = None
+_detect_beats_cached = None
 
-@cache.cache
-def _delineate(cleaned, r_peaks, sampling_rate, neurokit_version):
+
+def _neurokit_cache():
+    """Initialize joblib's NeuroKit cache lazily so R-U-Net runs stay dependency-free."""
+    global _cache, _cache_dir, _delineate_cached, _detect_beats_cached
+    target = Path.cwd() / ".eko-cache"
+    if _cache is None or _cache_dir != target:
+        from joblib import Memory
+
+        target.mkdir(mode=0o700, exist_ok=True)
+        _cache_dir = target
+        _cache = Memory(target / "measurements", verbose=0)
+        _delineate_cached = _cache.cache(_delineate_neurokit)
+        _detect_beats_cached = _cache.cache(_detect_beats_neurokit)
+    return _cache
+
+
+def _delineate_neurokit(cleaned, r_peaks, sampling_rate, neurokit_version):
+    import neurokit2 as nk
+
     return nk.ecg_delineate(cleaned, r_peaks, sampling_rate=sampling_rate, method="dwt")[1]
 
 
@@ -68,7 +83,7 @@ class BeatLandmarks:
 
 
 @dataclass
-class Beats(BeatLandmarks):
+class NeuroKitBeats(BeatLandmarks):
     """NeuroKit beats. ECG-Agent measures QRS and QT from the Q peak."""
 
     BOUNDS = {"pr": ("ECG_P_Onsets", "ECG_R_Onsets"),
@@ -87,11 +102,14 @@ class Beats(BeatLandmarks):
 
     @cached_property
     def waves(self) -> dict:
-        return _delineate(self.cleaned, self.r_peaks, self.sampling_rate, nk.__version__)
+        import neurokit2 as nk
+
+        _neurokit_cache()
+        return _delineate_cached(self.cleaned, self.r_peaks, self.sampling_rate, nk.__version__)
 
 
 @dataclass
-class DelineatedBeats(BeatLandmarks):
+class RUNetBeats(BeatLandmarks):
     """R-U-Net beats, one per QRS. Intervals use wave onsets and offsets."""
 
     BOUNDS = {"pr": ("P_Onsets", "QRS_Onsets"),
@@ -128,8 +146,10 @@ def _load_measurement_lead(ecg_path: str) -> tuple[np.ndarray, int, str]:
     return signal[LEADS.index(lead)], 500, lead
 
 
-@cache.cache
-def _detect_beats(ecg_path: str, file_version: tuple, neurokit_version: str) -> Beats:
+def _detect_beats_neurokit(ecg_path: str, file_version: tuple,
+                           neurokit_version: str) -> NeuroKitBeats:
+    import neurokit2 as nk
+
     signal, sampling_rate, lead = _load_measurement_lead(ecg_path)
     if np.all(signal == 0) or np.all(np.isnan(signal)):
         raise ValueError(f"Lead {lead} contains only zeros or NaNs")
@@ -137,15 +157,15 @@ def _detect_beats(ecg_path: str, file_version: tuple, neurokit_version: str) -> 
     cleaned = nk.ecg_clean(signal, sampling_rate=sampling_rate, method="neurokit")
     info = nk.ecg_peaks(cleaned, sampling_rate=sampling_rate)[1]
     r_peaks = np.asarray(info["ECG_R_Peaks"], dtype=float)
-    if r_peaks.size < Beats.MIN_BEATS:
+    if r_peaks.size < NeuroKitBeats.MIN_BEATS:
         raise ValueError(
-            f"At least {Beats.MIN_BEATS} R-peaks are required; found {r_peaks.size}")
+            f"At least {NeuroKitBeats.MIN_BEATS} R-peaks are required; found {r_peaks.size}")
 
     # Joblib hashes array strides. Match the layout of beats reloaded from disk.
-    return Beats(np.ascontiguousarray(cleaned), sampling_rate, r_peaks)
+    return NeuroKitBeats(np.ascontiguousarray(cleaned), sampling_rate, r_peaks)
 
 
-def _delineate_beats(ecg_path: Path) -> DelineatedBeats:
+def _delineate_runet(ecg_path: Path) -> RUNetBeats:
     """Ask the host's R-U-Net for waves, then assign P and T to each QRS."""
     from ..neural_networks.delineation import ecg_delineator
 
@@ -155,8 +175,8 @@ def _delineate_beats(ecg_path: Path) -> DelineatedBeats:
     spans = {wave: np.asarray(found, dtype=float).reshape(-1, 2)
              for wave, found in result["waves"].items()}
     qrs = spans["QRS"]
-    if len(qrs) < DelineatedBeats.MIN_BEATS:
-        raise ValueError(f"At least {DelineatedBeats.MIN_BEATS} QRS complexes are required; "
+    if len(qrs) < RUNetBeats.MIN_BEATS:
+        raise ValueError(f"At least {RUNetBeats.MIN_BEATS} QRS complexes are required; "
                          f"found {len(qrs)}")
 
     # A beat owns the P wave closest before its QRS and the first T wave after it,
@@ -170,7 +190,7 @@ def _delineate_beats(ecg_path: Path) -> DelineatedBeats:
         p_onsets.append(p[-1] if p else np.nan)
         t_offsets.append(t[0] if t else np.nan)
 
-    return DelineatedBeats(result["sampling_rate"], {
+    return RUNetBeats(result["sampling_rate"], {
         "P_Onsets": np.asarray(p_onsets), "QRS_Onsets": qrs[:, 0],
         "QRS_Offsets": qrs[:, 1], "T_Offsets": np.asarray(t_offsets),
     })
@@ -179,16 +199,25 @@ def _delineate_beats(ecg_path: Path) -> DelineatedBeats:
 def prepare_beats(ecg_path: str | Path) -> BeatLandmarks:
     """Share detected beats across measurements of the same record."""
     path = Path(ecg_path).expanduser().resolve(strict=True)
-    delineator = os.environ.get(ENVIRONMENT, STANDALONE_DELINEATOR)
-    if delineator not in DELINEATORS:
-        raise ValueError(f"{ENVIRONMENT} must be one of {', '.join(DELINEATORS)}")
+    delineator = os.environ.get(DELINEATOR_ENV, STANDALONE_DELINEATOR)
     if delineator == "runet":
-        return _delineate_beats(path)
+        return _delineate_runet(path)
+    if delineator == "neurokit":
+        import neurokit2 as nk
 
-    stat = path.stat()
-    file_version = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
-    return _detect_beats(str(path), file_version, nk.__version__)
+        _neurokit_cache()
+        stat = path.stat()
+        file_version = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+        return _detect_beats_cached(str(path), file_version, nk.__version__)
+    raise ValueError(f"{DELINEATOR_ENV} must be 'runet' or 'neurokit'")
 
 
 def clear_cache() -> None:
-    cache.clear(warn=False)
+    if _cache is not None:
+        _cache.clear(warn=False)
+        return
+    cache_path = Path.cwd() / ".eko-cache" / "measurements"
+    if cache_path.exists():
+        from joblib import Memory
+
+        Memory(cache_path, verbose=0).clear(warn=False)

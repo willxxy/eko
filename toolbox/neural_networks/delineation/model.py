@@ -165,8 +165,8 @@ def model_rate(cfg: dict) -> int:
 
 
 class Delineator:
-    def __init__(self, checkpoint: Path, device: str | None = None) -> None:
-        state = torch.load(checkpoint.expanduser(), map_location="cpu", weights_only=False)
+    def __init__(self, checkpoint: str | Path, device: str | None = None) -> None:
+        state = torch.load(Path(checkpoint).expanduser(), map_location="cpu", weights_only=False)
         cfg = state["config"]
         backbone, decode_head = check_config(cfg)
 
@@ -209,7 +209,7 @@ class Delineator:
             raise ValueError(f"lead must be one of {', '.join(LEADS)}")
         data, rate = load_record(ecg_path)
         signal = np.asarray(data["feats"], dtype=float)
-        if signal.ndim != 2 or signal.shape[0] != len(LEADS):
+        if signal.ndim != 2 or signal.shape[0] != len(LEADS) or not signal.shape[1]:
             raise ValueError(f"Expected (12, samples) in lead order {LEADS}")
 
         signal = signal[LEADS.index(lead)]

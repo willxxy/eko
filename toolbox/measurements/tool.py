@@ -4,6 +4,9 @@ from ..base import Tool
 from ..leads import measurement_lead
 from .ecg_analysis import PANEL
 
+DELINEATORS = ("runet", "neurokit")
+DELINEATOR_ENV = "EKO_MEASUREMENT_DELINEATOR"
+
 
 class Measurement(Tool):
     def prompt_for(self, *, leads):
@@ -13,10 +16,7 @@ class Measurement(Tool):
 def measurement_tool(name, quantity, *, files=()):
     return Measurement.from_module(
         f"measurements.{name}", f"To measure {quantity}, using lead {{lead}}",
-        files=("record.py", "leads.py", "measurements/preprocessing.py",
-               "measurements/delineators.py",
-               "neural_networks/delineation/__init__.py",
-               "neural_networks/delineation/ecg_delineator.py", *files),
+        files=("record.py", "leads.py", "measurements/preprocessing.py", *files),
     )
 
 

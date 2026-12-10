@@ -4,16 +4,15 @@ from pathlib import Path
 import shutil
 
 from .leads import select_leads
-from .measurements.delineators import DELINEATORS, ENVIRONMENT
-from .measurements.tool import BENCHMARK_MEASUREMENT, Measurement, measurement_tool
+from .measurements.tool import (
+    BENCHMARK_MEASUREMENT, DELINEATORS, DELINEATOR_ENV, Measurement, measurement_tool,
+)
 from .neural_networks.classification.tool import TOOL as classification
-from .neural_networks.ecg_founder.tool import TOOL as ecg_founder
 from .neural_networks.delineation.tool import TOOL as delineation
 
 TOOLS = {
     "measurement": BENCHMARK_MEASUREMENT,
     "classification": classification,
-    "ecg_founder": ecg_founder,
     "delineation": delineation,
     "heart_rate": measurement_tool("heart_rate", "heart rate (bpm)"),
     "pr_interval": measurement_tool("pr_interval", "PR interval (ms)"),
@@ -49,8 +48,8 @@ class Toolbox:
 
         # R-U-Net measurements need the delineation service, even with its prompt hidden.
         services = list(selected)
-        measuring = any(isinstance(tool, Measurement) for tool in selected)
-        if self.delineator == "runet" and measuring and delineation not in services:
+        self.measuring = any(isinstance(tool, Measurement) for tool in selected)
+        if self.delineator == "runet" and self.measuring and delineation not in services:
             services.append(delineation)
 
         self._tools = [(tool, tool.load(args)) for tool in services]
@@ -58,7 +57,7 @@ class Toolbox:
 
     def start(self, resources, workspace, runtime, *, sandbox):
         _stage((tool for tool, _ in self._tools), runtime)
-        environment = {ENVIRONMENT: self.delineator}
+        environment = {DELINEATOR_ENV: self.delineator} if self.measuring else {}
         for tool, state in self._tools:
             values = tool.start(state, resources, workspace, runtime, sandbox=sandbox)
             overlap = environment.keys() & values.keys()

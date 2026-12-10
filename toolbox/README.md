@@ -61,6 +61,8 @@ This adds the tool to the baseline.
 
 ## When the tool needs a host service
 
-The classifier, ECGFounder, and delineator use host services. Each loads its model once per
-run and serves predictions to the sandbox. If your tool also needs to
-run outside the sandbox, follow the [classifier example](neural_networks/classification/tool.py).
+The classifier and delineator use the shared host service in
+[service.py](neural_networks/service.py) and socket client in
+[client.py](neural_networks/client.py). Each loads its model once per run and
+serves predictions to the sandbox. If your tool also needs to run outside the
+sandbox, subclass `ModelTool` as in [delineation/tool.py](neural_networks/delineation/tool.py).

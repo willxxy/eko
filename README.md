@@ -55,6 +55,10 @@ Measurement and classification are enabled by default. Classification requires
 Select measurements by name for separate calls, for example `--tools heart_rate qtc_interval`.
 Add `ecg_founder` with `--ecg-founder-checkpoint` for findings above 50% from
 [ECGFounder](https://github.com/PKUDigitalHealth/ECGFounder), a second 12-lead classifier.
+Add `delineation` with `--delineator-checkpoint` for R-U-Net P/QRS/T onsets and offsets
+([ECG-Delineation](https://github.com/ELM-Research/ECG-Delineation)).
+Measurements use R-U-Net by default and also require `--delineator-checkpoint`;
+use `--delineator neurokit` for ECG-Agent's NeuroKit2 method.
 
 The pipeline is `host.py` (provider, sandbox) → `eko.py` (model → Python
 → result → model). `ui.py` handles the terminal. The model and its credentials
@@ -89,8 +93,10 @@ For Qwen3 reasoning models, launch SGLang with `--reasoning-parser qwen3` to
 
 ## ECG-Agent adaptation
 
-Eko uses ECG-Agent's NeuroKit2 measurement method and a separately trained ECG
-classifier. [ECG-Agent](https://github.com/gustmd0121/ECG-Agent)
+Eko adapts ECG-Agent's measurement method and adds a separately trained ECG
+classifier. Measurements keep ECG-Agent's beat count, sanity ranges, and medians;
+`--delineator neurokit` also keeps its NeuroKit2 delineation.
+[ECG-Agent](https://github.com/gustmd0121/ECG-Agent)
 
 We also pretrained and finetuned w2v-cmsc, the classification tool. The checkpoints are available on [huggingface](https://huggingface.co/ELM-Research/models).
 

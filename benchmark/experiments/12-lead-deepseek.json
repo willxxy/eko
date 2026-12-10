@@ -1,0 +1,11 @@
+{
+  "dataset": "gustmd0121/12-lead-ecg-mtd-dataset",
+  "split": "test",
+  "score": {
+    "reference_dataset": "gustmd0121/12-lead-ecg-mtd-dataset-gt",
+    "reference_split": "test",
+    "judge_model": "deepseek/deepseek-v4.1-flash-1017",
+    "responses": "old/12-lead/responses.jsonl",
+    "output": "benchmark-results/12-lead/scores-deepseek-v4.1-flash-1017.jsonl"
+  }
+}

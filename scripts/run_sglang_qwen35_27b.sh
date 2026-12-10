@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 uv run python -m benchmark.run \
-  --config benchmark/experiments/single-lead-I-gpt.json \
+  --config benchmark/experiments/single-lead-I-muse.json \
   --provider sglang \
   --model Qwen/Qwen3.5-27B \
   --sglang-url http://127.0.0.1:30005 \
@@ -11,7 +11,7 @@ uv run python -m benchmark.run \
   "$@"
 
 uv run python -m benchmark.run \
-  --config benchmark/experiments/single-lead-II-gpt.json \
+  --config benchmark/experiments/single-lead-II-muse.json \
   --provider sglang \
   --model Qwen/Qwen3.5-27B \
   --sglang-url http://127.0.0.1:30005 \
@@ -21,7 +21,7 @@ uv run python -m benchmark.run \
   "$@"
 
 uv run python -m benchmark.run \
-  --config benchmark/experiments/12-lead-gpt.json \
+  --config benchmark/experiments/12-lead-muse.json \
   --provider sglang \
   --model Qwen/Qwen3.5-27B \
   --sglang-url http://127.0.0.1:30005 \

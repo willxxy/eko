@@ -1,0 +1,18 @@
+{
+  "dataset": "gustmd0121/single-lead-I-ecg-mtd-dataset",
+  "split": "test",
+  "leads": ["I"],
+  "run": {
+    "tools": ["measurement", "classification"],
+    "delineator": "runet",
+    "classifier": "w2v",
+    "output": "benchmark-results/single-lead-I/qwen3.8-27b-runet-w2v/responses.jsonl"
+  },
+  "score": {
+    "reference_dataset": "gustmd0121/single-lead-I-ecg-mtd-dataset-gt",
+    "reference_split": "test",
+    "judge_model": "meta/muse-ember",
+    "responses": "benchmark-results/single-lead-I/qwen3.8-27b-runet-w2v/responses.jsonl",
+    "output": "benchmark-results/single-lead-I/qwen3.8-27b-runet-w2v/scores.jsonl"
+  }
+}

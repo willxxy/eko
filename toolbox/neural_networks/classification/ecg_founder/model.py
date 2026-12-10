@@ -132,14 +132,9 @@ def convert_weights(state: dict) -> dict:
 
 
 class ECGFounderClassifier(Classifier):
-    """12-lead ECGFounder classifier."""
+    """12-lead ECGFounder classifier (zero-pads unselected leads when given a subset)."""
 
     labels = LABELS
-
-    def _validate_leads(self) -> None:
-        # Unselected leads are zeroed, which the 12-lead model was not trained on.
-        if self.leads != LEADS:
-            raise ValueError("ecg_founder requires all 12 leads")
 
     def _build_model(self, state: dict) -> nn.Module:
         if "state_dict" not in state:
@@ -155,8 +150,11 @@ class ECGFounderClassifier(Classifier):
         return model
 
     def _prepare(self, signal: np.ndarray) -> torch.Tensor:
-        if not np.isfinite(signal).all():
+        # Z-score over selected leads only so zero-padded channels stay 0 and do not shrink std.
+        indices = [LEADS.index(lead) for lead in self.leads]
+        active = signal[indices]
+        if not np.isfinite(active).all():
             raise ValueError("ECG contains nonfinite values")
-        # One z-score across all leads, matching ptbxl_eval.py.
-        normalized = (signal - signal.mean()) / (signal.std() + ZSCORE_EPS)
+        normalized = np.zeros_like(signal)
+        normalized[indices] = (active - active.mean()) / (active.std() + ZSCORE_EPS)
         return torch.as_tensor(normalized, dtype=torch.float32)

@@ -1,0 +1,17 @@
+{
+  "dataset": "gustmd0121/12-lead-ecg-mtd-dataset",
+  "split": "test",
+  "run": {
+    "tools": ["measurement", "classification"],
+    "delineator": "neurokit",
+    "classifier": "ecg_founder",
+    "output": "benchmark-results/12-lead/qwen3.8-27b-neurokit-ecgfounder/responses.jsonl"
+  },
+  "score": {
+    "reference_dataset": "gustmd0121/12-lead-ecg-mtd-dataset-gt",
+    "reference_split": "test",
+    "judge_model": "meta/muse-ember",
+    "responses": "benchmark-results/12-lead/qwen3.8-27b-neurokit-ecgfounder/responses.jsonl",
+    "output": "benchmark-results/12-lead/qwen3.8-27b-neurokit-ecgfounder/scores.jsonl"
+  }
+}

@@ -6,8 +6,6 @@ def heart_rate(ecg_path: str) -> float | None:
 
 
 def from_beats(beats) -> float | None:
-    from .preprocessing import median
-
     rr_ms = beats.rr_seconds * 1000
-    median_rr = median(rr_ms[rr_ms < 2000], 300, 2000)
+    median_rr = beats.median("rr", rr_ms[rr_ms < 2000])
     return round(60 / (median_rr / 1000), 2) if median_rr is not None else None

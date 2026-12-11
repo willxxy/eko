@@ -9,3 +9,4 @@ benchmark-results/
 ECG-Agent
 old/
 benchmark-results-newest/
+*.pth

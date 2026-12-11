@@ -12,6 +12,9 @@ class Classification(ModelTool):
     def prompt_for(self, *, leads):
         return self.prompt.format(leads=describe_leads(leads))
 
+    def description_for(self, *, leads):
+        return self.description.format(leads=describe_leads(leads))
+
     def add_arguments(self, parser):
         parser.add_argument("--classifier", choices=CLASSIFIERS, default=CLASSIFIERS[0],
                             help="Classification model: w2v (default) or ecg_founder")
@@ -43,4 +46,6 @@ print(ecg_classifier('record.mat'))
 ```""",
     socket_name="classifier.sock",
     env_var="EKO_CLASSIFIER",
+    module="neural_networks.classification.ecg_classifier",
+    description="To identify arrhythmias, abnormalities, and other ECG findings using {leads}",
 )

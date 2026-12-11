@@ -12,6 +12,9 @@ class Measurement(Tool):
     def prompt_for(self, *, leads):
         return self.prompt.format(lead=measurement_lead(leads))
 
+    def description_for(self, *, leads):
+        return self.description.format(lead=measurement_lead(leads))
+
 
 def measurement_tool(name, quantity, *, files=()):
     return Measurement.from_module(

@@ -12,8 +12,9 @@ import time
 import eko as core
 import host
 import providers
+from providers.chat import chat_message
 from toolbox.leads import describe_leads
-from toolbox.registry import Toolbox, add_arguments as add_tool_arguments
+from toolbox.registry import DEFAULT_TOOLS, Toolbox, add_arguments as add_tool_arguments
 from rich.console import Console
 from rich.progress import track
 
@@ -22,6 +23,7 @@ from .data import append, iter_rows, load_cases, prepare_ecg, response_text
 from .plot import ecg_png
 
 console = Console(highlight=False)
+PARADIGMS = ("codeact", "native", "freeform")
 INSTRUCTION = """You are a world-renowned cardiac electrophysiologist. Respond directly to the user's latest question. Keep the answers concise. Interpret findings when relevant.
 ECG: record.mat with {leads}.
 The file contains waveforms, not findings. {tool_instruction}
@@ -31,10 +33,29 @@ The file contains waveforms, not findings. {tool_instruction}
 End each completed user answer with <done/>.
 
 User: {query}"""
+FREEFORM_GUIDANCE = (
+    "No prebuilt ECG tools are available. Write and run Python code to load and analyze "
+    "record.mat before making new claims about this ECG, and print your results before answering. "
+    "Reuse prior results for follow-ups. General questions and farewells do not require code. "
+    "If a question cannot be answered from the waveform alone, state the limitation."
+)
+RECORD_FORMAT = (
+    "record.mat (load with scipy.io.loadmat): 'feats' has shape (12, samples) in mV "
+    "in standard lead order (I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6; "
+    "unselected leads are zeroed), 'curr_sample_rate' is the sampling rate in Hz, "
+    "and 'measurement_lead' is the default measurement lead."
+)
+NATIVE_SYSTEM = """You are a world-renowned cardiac electrophysiologist. Respond directly to the user's latest question. Keep the answers concise. Interpret findings when relevant.
+ECG: record.mat with {leads}.
+The file contains waveforms, not findings. Call the appropriate available tool before making new claims about this ECG. Reuse prior tool results for follow-ups. General questions and farewells do not require tools. If the available tools cannot answer a question, state the limitation."""
 IMAGE_PROMPT = "Here is the ECG plotted with {leads}."
 
 
-def instruction(tools, leads, query):
+def instruction(tools, leads, query, *, paradigm="codeact"):
+    if paradigm == "freeform":
+        return INSTRUCTION.format(leads=leads, query=query,
+                                  tool_instruction=FREEFORM_GUIDANCE,
+                                  tool_prompts=RECORD_FORMAT)
     guidance = ("Run the appropriate available tool before making new claims about this ECG. "
                 "Execute tools with Python and print their results before answering. "
                 "Reuse prior tool results for follow-ups. General questions and farewells do not require tools. "
@@ -89,6 +110,65 @@ def answer(agent, events, prompt, timeout, max_steps, *, images=()):
                     "steps": steps, "trace": trace}
 
 
+def answer_native(backend, messages, tools, prompt, *, workspace, env,
+                  timeout, max_steps, python_timeout, images=()):
+    """Collect one answer using native JSON function calling."""
+    deadline = time.monotonic() + timeout
+    messages.append(chat_message(core.Message("user", (core.Text(prompt), *images))))
+    trace = []
+    evidence = []
+    steps = 0
+    fail = lambda error: {"status": "error", "error": error, "trace": trace}
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return fail(f"User turn exceeded {timeout:g} seconds")
+        try:
+            text, tool_calls = backend.complete_with_tools(messages, tools.schemas, timeout=remaining)
+        except TimeoutError:
+            return fail(f"User turn exceeded {timeout:g} seconds")
+        except Exception as error:
+            return fail(str(error))
+        steps += 1
+        trace.append({"type": "response", "text": text, "tool_calls": tool_calls})
+        if not tool_calls:
+            messages.append({"role": "assistant", "content": text})
+            try:
+                final = response_text(text)
+            except ValueError as error:
+                return fail(str(error))
+            if not final:
+                return fail("No completed answer")
+            return {"status": "ok", "response": final, "evidence": evidence,
+                    "steps": steps, "trace": trace}
+        if steps >= max_steps:
+            return fail(f"Reached {max_steps} model steps")
+        messages.append({"role": "assistant", "content": text or None, "tool_calls": tool_calls})
+        for call in tool_calls:
+            call_remaining = deadline - time.monotonic()
+            if call_remaining <= 0:
+                return fail(f"User turn exceeded {timeout:g} seconds")
+            name = call["function"]["name"]
+            raw_args = call["function"]["arguments"].strip() or "{}"
+            call_started = time.monotonic()
+            try:
+                output = tools.call(
+                    name, json.loads(raw_args),
+                    workspace=workspace, env=env,
+                    timeout=min(python_timeout, call_remaining),
+                )
+                ok = True
+            except Exception as error:
+                output = json.dumps({"error": str(error)})
+                ok = False
+            trace.append({"type": "tool_result", "id": call["id"], "name": name,
+                          "output": output, "ok": ok,
+                          "elapsed": time.monotonic() - call_started})
+            if ok:
+                evidence.append(f"[{name}]\n{output}")
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
+
+
 def show_turn(case, turn):
     console.rule(f"ECG {case['case_id']} · Turn {turn['turn'] + 1}/{len(case['user_turns'])}")
     console.print("User:", style="bold")
@@ -96,10 +176,23 @@ def show_turn(case, turn):
     for event in turn["trace"]:
         if event["type"] == "response":
             console.print("Assistant:", style="bold")
-            console.print(response_text(event["text"]).removesuffix(core.DONE_MARKER).rstrip(),
-                          markup=False)
+            try:
+                text = response_text(event["text"])
+            except ValueError:
+                text = event["text"]
+            text = text.removesuffix(core.DONE_MARKER).rstrip()
+            if text:
+                console.print(text, markup=False)
+            for call in event.get("tool_calls", ()):
+                function = call["function"]
+                console.print(f"Tool call: {function['name']}({function['arguments']})",
+                              markup=False)
         elif event["type"] == "result":
             console.print(f"Python output (exit {event['returncode']}):", style="bold")
+            console.print(event["output"].strip() or "(no output)", markup=False)
+        elif event["type"] == "tool_result":
+            status = "ok" if event["ok"] else "error"
+            console.print(f"Tool output ({event['name']}, {status}):", style="bold")
             console.print(event["output"].strip() or "(no output)", markup=False)
     if turn["status"] != "ok":
         console.print(f"Error: {turn['error']}", style="red", markup=False)
@@ -119,29 +212,49 @@ def run_case(case, ecg_dir, factory, tools, args):
             signal = prepare_ecg(ecg_dir, case["ecg_file"], workspace / "record.mat", leads=args.leads)
             opening_image = (core.Image("image/png", ecg_png(signal, args.leads))
                              if args.ecg_image else None)
-            sandbox = args.execution == "sandbox"
-            tool_env = tools.start(resources, workspace, runtime, sandbox=sandbox)
-            server = host.ModelServer(runtime / "model.sock", factory)
-            server.start()
-            resources.callback(server.close)
-            environment = host.agent_environment(runtime, tool_env)
-            agent = host.AgentProcess(host.agent_command(
-                workspace, runtime, sandbox=sandbox, feral=False, name="Eko",
-                python_timeout=args.python_timeout, tool_env=tool_env),
-                env={} if sandbox else environment)
-            resources.callback(agent.stop)
-            events = queue.Queue()
-            agent.observer = events.put
-            agent.wait_ready()
             leads = describe_leads(args.leads)
+            if args.paradigm == "native":
+                tool_env = tools.start(resources, workspace, runtime, sandbox=False)
+                env = host.agent_environment(runtime, tool_env)
+                backend = factory()
+                resources.callback(backend.close)
+                messages = [{"role": "system", "content": NATIVE_SYSTEM.format(leads=leads)}]
+                def ask(prompt, images):
+                    return answer_native(
+                        backend, messages, tools, prompt, workspace=workspace, env=env,
+                        timeout=args.turn_timeout, max_steps=args.max_steps,
+                        python_timeout=args.python_timeout, images=images)
+            else:
+                sandbox = args.execution == "sandbox"
+                tool_env = tools.start(resources, workspace, runtime, sandbox=sandbox)
+                server = host.ModelServer(runtime / "model.sock", factory)
+                server.start()
+                resources.callback(server.close)
+                environment = host.agent_environment(runtime, tool_env, python_env=args.python_env)
+                agent = host.AgentProcess(host.agent_command(
+                    workspace, runtime, sandbox=sandbox, feral=False, name="Eko",
+                    python_timeout=args.python_timeout, tool_env=tool_env,
+                    python_env=args.python_env),
+                    env={} if sandbox else environment)
+                resources.callback(agent.stop)
+                events = queue.Queue()
+                agent.observer = events.put
+                agent.wait_ready()
+                def ask(prompt, images):
+                    return answer(agent, events, prompt, args.turn_timeout,
+                                  args.max_steps, images=images)
+
             for index, query in enumerate(case["user_turns"]):
-                prompt = instruction(tools, leads, query)
+                prompt = (query if args.paradigm == "native"
+                          else instruction(tools, leads, query, paradigm=args.paradigm))
                 images = ()
                 if index == 0 and opening_image is not None:
                     prompt = f"{prompt}\n\n{IMAGE_PROMPT.format(leads=leads)}"
                     images = (opening_image,)
-                result = answer(agent, events, prompt, args.turn_timeout, args.max_steps, images=images)
-                turn = {"turn": index, "query": query, **result}
+                started = time.monotonic()
+                result = ask(prompt, images)
+                turn = {"turn": index, "query": query, **result,
+                        "elapsed": round(time.monotonic() - started, 3)}
                 record["turns"].append(turn)
                 if args.max_samples is not None:
                     show_turn(case, turn)
@@ -163,10 +276,15 @@ def main():
     parser.add_argument("--sglang-url")
     parser.add_argument("--max-tokens", type=int, default=4096,
                         help="Output tokens per model step (ECG-Agent default: 512)")
+    parser.add_argument("--paradigm", choices=PARADIGMS, default="codeact",
+                        help="Agent paradigm: codeact (Python + toolbox), native (JSON tool calling), "
+                             "or freeform (Python without ECG toolbox)")
     add_tool_arguments(parser)
     parser.add_argument("--ecg-image", action=argparse.BooleanOptionalAction, default=False,
                         help="Pass a plotted PNG of the selected ECG leads to the agent at turn 0")
     parser.add_argument("--execution", choices=("sandbox", "local"), default="sandbox")
+    parser.add_argument("--python-env", type=Path,
+                        help="Python virtualenv for agent code execution (e.g. pure numpy/scipy env)")
     parser.add_argument("--turn-timeout", type=float, default=300,
                         help="Seconds per user turn, including all actions")
     parser.add_argument("--max-steps", type=int, default=20,
@@ -177,14 +295,35 @@ def main():
         parser.error("--ecg-image must be a boolean")
     if args.turn_timeout <= 0 or args.python_timeout <= 0 or args.max_steps <= 0:
         parser.error("--turn-timeout, --python-timeout, and --max-steps must be positive")
+    if args.paradigm == "freeform":
+        if args.tools:
+            parser.error("--paradigm freeform cannot be used with ECG --tools")
+        args.tools = []
+    elif args.tools is None:
+        args.tools = list(DEFAULT_TOOLS)
+    if args.paradigm == "native":
+        if not args.tools:
+            parser.error("--paradigm native requires at least one tool")
+        if args.provider == "huggingface":
+            parser.error("--paradigm native requires --provider sglang or openrouter")
+        if args.python_env is not None:
+            parser.error("--python-env is not used with --paradigm native")
+    if args.python_env is not None:
+        try:
+            args.python_env, _ = host.resolve_python_env(args.python_env)
+        except ValueError as error:
+            parser.error(str(error))
     args.ecg_dir = args.ecg_dir.expanduser().resolve()
     try:
         tools = Toolbox(args)
     except ValueError as error:
         parser.error(str(error))
     settings = {key: value for key, value in vars(args).items() if key not in ("config", "output")}
-    settings.update(history="generated", temperature=0.0,
-                    instruction=instruction(tools, "{leads}", "{query}"))
+    prompt_template = (NATIVE_SYSTEM if args.paradigm == "native"
+                       else instruction(tools, "{leads}", "{query}", paradigm=args.paradigm))
+    settings.update(history="generated", temperature=0.0, instruction=prompt_template)
+    if args.paradigm == "native":
+        settings["tool_schemas"] = tools.schemas
     if args.ecg_image:
         settings["image_prompt"] = IMAGE_PROMPT
     save_settings(args.output, settings)

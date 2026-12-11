@@ -1,7 +1,10 @@
 """Shared tool registration and setup. Keep tool dependencies lazy."""
 
+import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 
 from .leads import select_leads
 from .measurements.tool import (
@@ -21,10 +24,17 @@ TOOLS = {
 }
 DEFAULT_TOOLS = ("measurement", "classification")
 ROOT = Path(__file__).resolve().parent
+_CALL_TOOL = (
+    "import importlib, json, sys; "
+    "mod, fn, kwargs = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]); "
+    "out, sys.stdout = sys.stdout, sys.stderr; "
+    "result = getattr(importlib.import_module(f'toolbox.{mod}'), fn)(**kwargs); "
+    "print(json.dumps(result, allow_nan=False), file=out)"
+)
 
 
 def add_arguments(parser):
-    parser.add_argument("--tools", nargs="*", choices=TOOLS, default=list(DEFAULT_TOOLS),
+    parser.add_argument("--tools", nargs="*", choices=TOOLS, default=None,
                         help=f"Default: {' '.join(DEFAULT_TOOLS)}. Use --tools alone to disable all.")
     parser.add_argument("--delineator", choices=DELINEATORS, default=DELINEATORS[0],
                         help="Measurement delineation: runet (default) or ECG-Agent's neurokit")
@@ -34,7 +44,7 @@ def add_arguments(parser):
 
 class Toolbox:
     def __init__(self, args):
-        names = args.tools
+        names = list(DEFAULT_TOOLS) if args.tools is None else args.tools
         if not isinstance(names, list) or any(
                 not isinstance(name, str) or name not in TOOLS for name in names):
             raise ValueError(f"--tools must be a list drawn from: {', '.join(TOOLS)}")
@@ -52,8 +62,13 @@ class Toolbox:
         if self.delineator == "runet" and self.measuring and delineation not in services:
             services.append(delineation)
 
+        self.leads = leads
         self._tools = [(tool, tool.load(args)) for tool in services]
         self.prompt = "\n\n".join(tool.prompt_for(leads=leads) for tool in selected)
+        self.schemas = [tool.schema_for(leads=leads) for tool in selected]
+        self._dispatch = {tool.function: tool for tool in selected}
+        if len(self._dispatch) != len(selected):
+            raise ValueError("Selected tools share a function name")
 
     def start(self, resources, workspace, runtime, *, sandbox):
         _stage((tool for tool, _ in self._tools), runtime)
@@ -66,13 +81,36 @@ class Toolbox:
             environment.update(values)
         return environment
 
+    def call(self, name, arguments, *, workspace, env, timeout):
+        """Invoke one selected tool with validated JSON arguments and return JSON text."""
+        tool = self._dispatch.get(name)
+        if tool is None:
+            raise ValueError(f"Unknown tool: {name!r}")
+        prepared = tool.prepare_arguments(arguments, workspace=workspace, leads=self.leads)
+        run_env = {**env, "EKO_PYTHON_TIMEOUT": str(timeout)}
+        proc = subprocess.run(
+            [sys.executable, "-c", _CALL_TOOL, tool.module, tool.function, json.dumps(prepared)],
+            cwd=workspace,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=run_env,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip() or f"exit status {proc.returncode}"
+            raise RuntimeError(detail)
+        return proc.stdout.strip()
+
 
 def _stage(tools, directory):
     """Copy only selected agent code; keep host services outside."""
+    files = dict.fromkeys(name for tool in tools for name in tool.files)
+    if not files:
+        return
     target = directory / "toolbox"
     target.mkdir()
     (target / "__init__.py").touch()
-    files = dict.fromkeys(name for tool in tools for name in tool.files)
     for name in files:
         source = (ROOT / name).resolve()
         destination = target / source.relative_to(ROOT)

@@ -1,0 +1,16 @@
+{
+  "dataset": "gustmd0121/12-lead-ecg-mtd-dataset",
+  "split": "test",
+  "run": {
+    "paradigm": "codeact",
+    "tools": ["measurement", "classification"],
+    "output": "benchmark-results/12-lead/codeact/responses.jsonl"
+  },
+  "score": {
+    "reference_dataset": "gustmd0121/12-lead-ecg-mtd-dataset-gt",
+    "reference_split": "test",
+    "judge_model": "meta/muse-ember",
+    "responses": "benchmark-results/12-lead/codeact/responses.jsonl",
+    "output": "benchmark-results/12-lead/codeact/scores.jsonl"
+  }
+}

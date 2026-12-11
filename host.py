@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from contextlib import ExitStack, suppress
+from functools import lru_cache
 import json
 import os
 import shutil
@@ -303,11 +304,34 @@ def mount_parents(path: Path) -> list[str]:
             for item in ("--dir", str(parent))]
 
 
+@lru_cache(maxsize=8)
+def resolve_python_env(python_env: Path) -> tuple[Path, tuple[Path, ...]]:
+    """Validate a virtualenv and return its resolved root and site-packages paths."""
+    environment = python_env.expanduser().resolve()
+    venv_python = environment / "bin/python"
+    if not venv_python.is_file():
+        raise ValueError(f"--python-env has no bin/python: {environment}")
+    try:
+        raw = subprocess.check_output(
+            [str(venv_python), "-c",
+             "import json, sysconfig; "
+             "print(json.dumps([sysconfig.get_path('purelib'), sysconfig.get_path('platlib')]))"],
+            text=True,
+        )
+        site_paths = tuple(Path(item).resolve() for item in json.loads(raw))
+        for path in site_paths:
+            path.relative_to(environment)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise ValueError(f"Invalid --python-env {environment}: {error}") from error
+    return environment, site_paths
+
+
 def agent_command(cwd: Path, runtime: Path, *, sandbox: bool,
                   feral: bool, name: str, context: int = 0,
                   python_timeout: float = core.PYTHON_TIMEOUT,
                   clean_workspace: bool = False,
-                  tool_env: dict[str, str] | None = None) -> list[str]:
+                  tool_env: dict[str, str] | None = None,
+                  python_env: Path | None = None) -> list[str]:
     source = Path(core.__file__).resolve()
     arguments = ["--cwd", "/workspace" if sandbox else str(cwd),
                  "--model-socket",
@@ -321,17 +345,25 @@ def agent_command(cwd: Path, runtime: Path, *, sandbox: bool,
         arguments.append("--clean-workspace")
     if feral:
         arguments.append("--feral")
-    if not sandbox:
-        return [sys.executable, str(source), *arguments]
+    if python_env is not None:
+        environment, site_paths = resolve_python_env(python_env)
+        venv_python = environment / "bin/python"
+        if not sandbox:
+            return [str(venv_python), str(source), *arguments]
+        interpreter = venv_python.resolve()
+    else:
+        if not sandbox:
+            return [sys.executable, str(source), *arguments]
+        environment = Path(sys.prefix).resolve()
+        interpreter = Path(sys.executable).resolve()
+        site_paths = tuple(Path(sysconfig.get_path(kind)).resolve()
+                           for kind in ("purelib", "platlib"))
     bwrap = shutil.which("bwrap")
     if bwrap is None:
         raise RuntimeError("--sandbox requires Bubblewrap (bwrap)")
-    environment = Path(sys.prefix).resolve()
-    interpreter = Path(sys.executable).resolve()
     base = interpreter.parents[1]
     package_paths = ["/run/eko"]
-    for name in ("purelib", "platlib"):
-        path = Path(sysconfig.get_path(name)).resolve()
+    for path in site_paths:
         relative = path.relative_to(environment)
         mapped = str(Path("/opt/eko") / relative)
         if mapped not in package_paths:
@@ -364,12 +396,17 @@ def agent_command(cwd: Path, runtime: Path, *, sandbox: bool,
     ]
 
 
-def agent_environment(runtime: Path, tool_env: dict[str, str]) -> dict[str, str]:
+def agent_environment(runtime: Path, tool_env: dict[str, str], *,
+                      python_env: Path | None = None) -> dict[str, str]:
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith("EKO_") and key not in (
                        "OPENROUTER_API_KEY", "SGLANG_API_KEY", "HF_TOKEN", "GOOGLE_API_KEY",
                        "GEMINI_API_KEY", "PYTHONPATH")}
     environment["PYTHONPATH"] = str(runtime)
+    if python_env is not None:
+        venv = python_env.expanduser().resolve()
+        environment["VIRTUAL_ENV"] = str(venv)
+        environment["PATH"] = f"{venv / 'bin'}{os.pathsep}{environment.get('PATH', '')}"
     environment.update(tool_env)
     return environment
 

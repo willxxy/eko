@@ -18,12 +18,17 @@ from toolbox.registry import DEFAULT_TOOLS, Toolbox, add_arguments as add_tool_a
 from rich.console import Console
 from rich.progress import track
 
+from .ecg_qa import data as ecg_qa
 from .config import parse_args, save_settings
 from .data import append, iter_rows, load_cases, prepare_ecg, response_text
 from .plot import ecg_png
 
 console = Console(highlight=False)
 PARADIGMS = ("codeact", "native", "freeform")
+BENCHMARKS = ("ecg-mtd", "ecg-qa")
+
+# Recorded only for ECG-QA runs, so existing ECG-MTD outputs keep their settings.
+ECG_QA_SETTINGS = ("benchmark", "wording", "question_types", "questions", "normal_ranges")
 INSTRUCTION = """You are a world-renowned cardiac electrophysiologist. Respond directly to the user's latest question. Keep the answers concise. Interpret findings when relevant.
 ECG: record.mat with {leads}.
 The file contains waveforms, not findings. {tool_instruction}
@@ -199,6 +204,17 @@ def show_turn(case, turn):
     console.print()
 
 
+def load_benchmark(args):
+    if args.benchmark == "ecg-mtd":
+        return load_cases(args.dataset, args.split, args.max_samples)
+    # Native tool calling has no done marker.
+    end_marker = "" if args.paradigm == "native" else core.DONE_MARKER
+    return ecg_qa.load_cases(
+        args.dataset, args.split, wording=args.wording, question_types=args.question_types,
+        questions=args.questions, normal_ranges=args.normal_ranges, end_marker=end_marker,
+        max_samples=args.max_samples)
+
+
 def run_case(case, ecg_dir, factory, tools, args):
     record = {"case_id": case["case_id"], "ecg_file": case["ecg_file"],
               "status": "ok", "turns": []}
@@ -276,6 +292,12 @@ def main():
     parser.add_argument("--sglang-url")
     parser.add_argument("--max-tokens", type=int, default=4096,
                         help="Output tokens per model step (ECG-Agent default: 512)")
+    parser.add_argument("--benchmark", choices=BENCHMARKS, default=BENCHMARKS[0],
+                        help="ecg-mtd dialogues (default), or ecg-qa questions with --dataset "
+                             "set to an ecg-qa checkout")
+    ecg_qa.add_arguments(parser)
+    parser.add_argument("--normal-ranges", action=argparse.BooleanOptionalAction, default=False,
+                        help="Add ECG-QA's normal ranges to its numeric questions")
     parser.add_argument("--paradigm", choices=PARADIGMS, default="codeact",
                         help="Agent paradigm: codeact (Python + toolbox), native (JSON tool calling), "
                              "or freeform (Python without ECG toolbox)")
@@ -319,6 +341,9 @@ def main():
     except ValueError as error:
         parser.error(str(error))
     settings = {key: value for key, value in vars(args).items() if key not in ("config", "output")}
+    if args.benchmark != "ecg-qa":
+        for key in ECG_QA_SETTINGS:
+            del settings[key]
     prompt_template = (NATIVE_SYSTEM if args.paradigm == "native"
                        else instruction(tools, "{leads}", "{query}", paradigm=args.paradigm))
     settings.update(history="generated", temperature=0.0, instruction=prompt_template)
@@ -327,7 +352,10 @@ def main():
     if args.ecg_image:
         settings["image_prompt"] = IMAGE_PROMPT
     save_settings(args.output, settings)
-    cases = load_cases(args.dataset, args.split, args.max_samples)
+    try:
+        cases = load_benchmark(args)
+    except ValueError as error:
+        parser.error(str(error))
     previous = {row["case_id"]: row.get("status") for row in iter_rows(args.output, missing_ok=True)}
     factory = providers.factory(args.provider, args.model, args.max_tokens, sglang_url=args.sglang_url)
     completed = failed = skipped = 0

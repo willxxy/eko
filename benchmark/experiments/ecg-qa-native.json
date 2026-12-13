@@ -1,0 +1,15 @@
+{
+  "split": "test",
+  "wording": "paraphrased",
+  "questions": "sampled",
+  "run": {
+    "benchmark": "ecg-qa",
+    "paradigm": "native",
+    "tools": ["measurement", "classification"],
+    "output": "benchmark-results/ecg-qa/native/responses.jsonl"
+  },
+  "score": {
+    "responses": "benchmark-results/ecg-qa/native/responses.jsonl",
+    "output": "benchmark-results/ecg-qa/native/scores.jsonl"
+  }
+}

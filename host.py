@@ -127,12 +127,16 @@ class AgentProcess:
 
 def model_client(connection: socket.socket, backend: providers.Model, instructions: str = "") -> None:
     """Give one agent connection an independent model conversation."""
-    lock = threading.Lock()
-    active: threading.Thread | None = None
+    write_lock = threading.Lock()
+    generating = threading.Event()
+    worker: threading.Thread | None = None
 
-    def send(value: dict) -> None:
+    def send(value: dict, *, final: bool = False) -> None:
         data = (json.dumps(value, separators=(",", ":")) + "\n").encode()
-        with lock, suppress(OSError):
+        with write_lock, suppress(OSError):
+            # The client can send its next request before this worker exits.
+            if final:
+                generating.clear()
             connection.sendall(data)
 
     def complete(message: dict) -> None:
@@ -141,11 +145,11 @@ def model_client(connection: socket.socket, backend: providers.Model, instructio
                 system, core.decode_message(message),
                 lambda text: send({"delta": text}))
             send({"message": core.encode_message(reply),
-                  "context_used": backend.context_used})
+                  "context_used": backend.context_used}, final=True)
         except InterruptedError:
-            send({"error": "Interrupted", "interrupted": True})
+            send({"error": "Interrupted", "interrupted": True}, final=True)
         except Exception as error:
-            send({"error": str(error)})
+            send({"error": str(error)}, final=True)
 
     try:
         with connection, connection.makefile("rb") as reader:
@@ -163,19 +167,19 @@ def model_client(connection: socket.socket, backend: providers.Model, instructio
                     return
                 if request.get("interrupt") is True:
                     backend.interrupt()
-                elif (isinstance(request.get("message"), dict) and
-                      (active is None or not active.is_alive())):
-                    active = threading.Thread(
+                elif isinstance(request.get("message"), dict) and not generating.is_set():
+                    generating.set()
+                    worker = threading.Thread(
                         target=complete, args=(request["message"],), daemon=True)
-                    active.start()
+                    worker.start()
                 else:
                     send({"error": "model generation already active"})
     except (json.JSONDecodeError, UnicodeDecodeError):
         return
     finally:
         backend.interrupt()
-        if active is not None:
-            active.join(2)
+        if worker is not None:
+            worker.join(2)
         backend.close()
 
 
@@ -328,6 +332,7 @@ def resolve_python_env(python_env: Path) -> tuple[Path, tuple[Path, ...]]:
 
 def agent_command(cwd: Path, runtime: Path, *, sandbox: bool,
                   feral: bool, name: str, context: int = 0,
+                  max_steps: int | None = None,
                   python_timeout: float = core.PYTHON_TIMEOUT,
                   clean_workspace: bool = False,
                   tool_env: dict[str, str] | None = None,
@@ -341,6 +346,8 @@ def agent_command(cwd: Path, runtime: Path, *, sandbox: bool,
                  "--name", name, "--python-timeout", str(python_timeout)]
     if context:
         arguments.extend(("--context", str(context)))
+    if max_steps is not None:
+        arguments.extend(("--max-steps", str(max_steps)))
     if clean_workspace:
         arguments.append("--clean-workspace")
     if feral:

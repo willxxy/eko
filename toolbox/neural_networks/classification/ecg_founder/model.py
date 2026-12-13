@@ -1,4 +1,4 @@
-"""12-lead ECGFounder classifier (150 ECG report phrases).
+"""1-lead and 12-lead ECGFounder classifier (150 ECG report phrases).
 
 Ports Net1D and preprocessing from PKUDigitalHealth/ECGFounder (commit 04edac7,
 net1d.py and ptbxl_eval.py). tasks.txt and LICENSE are from the same commit.
@@ -18,7 +18,7 @@ from ..model import Classifier
 # The 150 findings, in the checkpoint's output order.
 LABELS = tuple((Path(__file__).parent / "tasks.txt").read_text().splitlines())
 
-# 12-lead ECGFounder Net1D settings from ptbxl_eval.py.
+# ECGFounder Net1D settings from ptbxl_eval.py and finetune_model.py.
 BASE_FILTERS = 64
 STAGE_FILTERS = (64, 160, 160, 400, 400, 1024, 1024)
 STAGE_BLOCKS = (2, 2, 2, 3, 3, 4, 4)
@@ -132,7 +132,7 @@ def convert_weights(state: dict) -> dict:
 
 
 class ECGFounderClassifier(Classifier):
-    """12-lead ECGFounder classifier (zero-pads unselected leads when given a subset)."""
+    """ECGFounder classifier supporting 1-lead and 12-lead checkpoints."""
 
     labels = LABELS
 
@@ -145,7 +145,17 @@ class ECGFounderClassifier(Classifier):
             raise ValueError(
                 f"ECGFounder requires {len(LABELS)} classifier outputs; "
                 f"checkpoint has {num_labels}")
-        model = Net1D(in_channels=len(LEADS), num_classes=len(LABELS))
+        in_channels = weights["first_conv.weight"].shape[1]
+        if in_channels not in (1, len(LEADS)):
+            raise ValueError(
+                f"ECGFounder requires 1 or {len(LEADS)} input channels; "
+                f"checkpoint has {in_channels}")
+        if in_channels == 1 and len(self.leads) != 1:
+            raise ValueError(
+                f"1-lead ECGFounder checkpoint requires exactly 1 lead; "
+                f"got {len(self.leads)}")
+        self.in_channels = in_channels
+        model = Net1D(in_channels=in_channels, num_classes=len(LABELS))
         model.load_state_dict(weights, strict=True)
         return model
 
@@ -155,6 +165,9 @@ class ECGFounderClassifier(Classifier):
         active = signal[indices]
         if not np.isfinite(active).all():
             raise ValueError("ECG contains nonfinite values")
+        standardized = (active - active.mean()) / (active.std() + ZSCORE_EPS)
+        if self.in_channels == 1:
+            return torch.as_tensor(standardized, dtype=torch.float32)
         normalized = np.zeros_like(signal)
-        normalized[indices] = (active - active.mean()) / (active.std() + ZSCORE_EPS)
+        normalized[indices] = standardized
         return torch.as_tensor(normalized, dtype=torch.float32)

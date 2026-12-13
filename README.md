@@ -53,12 +53,12 @@ The default provider is `sglang`. Every provider requires `--model`.
 Measurement and classification are enabled by default. Classification requires
 `--classifier-checkpoint`; use `--tools measurement` or bare `--tools` to omit it.
 Select measurements by name for separate calls, for example `--tools heart_rate qtc_interval`.
-Classification uses `w2v` by default; pass `--classifier ecg_founder` with a 12-lead
+Classification uses `w2v` by default; pass `--classifier ecg_founder` with a 1-lead or 12-lead
 [ECGFounder](https://github.com/PKUDigitalHealth/ECGFounder) checkpoint instead.
 Add `delineation` with `--delineator-checkpoint` for R-U-Net P/QRS/T onsets and offsets
 ([ECG-Delineation](https://github.com/ELM-Research/ECG-Delineation)).
-Measurements use R-U-Net by default and also require `--delineator-checkpoint`;
-use `--delineator neurokit` for ECG-Agent's NeuroKit2 method.
+Measurements use ECG-Agent's NeuroKit2 method by default; pass `--delineator runet`
+with `--delineator-checkpoint` to use R-U-Net instead.
 
 The pipeline is `host.py` (provider, sandbox) → `eko.py` (model → Python
 → result → model). `ui.py` handles the terminal. The model and its credentials
@@ -107,15 +107,34 @@ tool faithfulness, dialogue naturalness, and CEFR adherence. NAP and explanation
 TIoU are excluded. Each uses the original test questions, generated history, and
 the corresponding published `-gt` dataset as judge references.
 
-Set `leads` in the experiment JSON, for example `["III", "V1"]`, or pass
-`--leads III V1` to override it. Omit the setting for all 12 leads, or pass
-`--leads all` to override a configured subset.
+### Qwen3.8-27B
 
-Set `run.ecg_image` to `true` (or pass `--ecg-image`) to plot the selected leads
-on a fixed 12-lead ECG grid (leaving unselected panels blank) and pass the PNG
-directly to the agent once at turn 0. Any configured tools continue reading
-waveforms from `record.mat`. Use the `*-image-muse.json` configs for image-only
-runs.
+Serve one `Qwen/Qwen3.8-27B` replica per GPU in your SGLang environment.
+Use the ports below. Native needs structured tool calls and both plot runs
+need image input. The scripts connect to the servers you start.
+
+| GPU | Port | Script in `scripts/` | Setup | `EKO_RUN_NAME` |
+| --- | --- | --- | --- | --- |
+| 0 | 30001 | `run_sglang.sh` | CodeAct, NeuroKit2 + W2V | `qwen3.8-27b` |
+| 1 | 30002 | `run_runet_ecgfounder.sh` | R-U-Net + ECGFounder | `qwen3.8-27b-runet-ecgfounder` |
+| 2 | 30003 | `run_runet_w2v.sh` | R-U-Net + W2V | `qwen3.8-27b-runet-w2v` |
+| 3 | 30004 | `run_plot.sh` | CodeAct + plot, NeuroKit2 + W2V | `qwen3.8-27b-neurokit-w2v-image` |
+| 4 | 30005 | `run_native.sh` | Native, NeuroKit2 + W2V | `qwen3.8-27b-native` |
+| 5 | 30006 | `run_freeform.sh` | Freeform, no tools | `qwen3.8-27b-free` |
+| 6 | 30007 | `run_neurokit_ecgfounder.sh` | NeuroKit2 + ECGFounder | `qwen3.8-27b-neurokit-ecgfounder` |
+| 7 | 30008 | `run_plot_no_tools.sh` | CodeAct + plot, no tools | `qwen3.8-27b-image` |
+
+Run one script at a time from the repository root. Each runs 12-lead, Lead I,
+then Lead II sequentially using [three shared configs](benchmark/experiments).
+[Cluster paths](scripts/common.sh) include separate 12-lead and single-lead
+ECGFounder checkpoints. Results go to `benchmark-results/<lead>/<run name>/`.
+
+Both plot runs use `--ecg-image` to pass a PNG once at turn 0 on a fixed grid
+with unselected panels blank. The no-tools variant still has Python access
+to `record.mat`.
+
+For custom runs, set `leads` in the JSON, for example `["III", "V1"]`,
+or pass `--leads III V1`. Use `--leads all` for all 12 leads.
 
 Eko zeros unselected channels before staging the ECG for the agent. The
 classifier uses the selected waveforms. Measurements use Lead II when selected,
@@ -123,9 +142,9 @@ or the first selected lead in standard ECG order. Lead I-only and Lead II-only
 classification retain ECG-Agent's diagnosis lists. Other selections use the full
 classifier label set.
 
-From the repository root, with SGLang serving `Qwen/Qwen3.8-27B` on port 30001,
-run the commands below. Pass `--ecg-dir` and `--classifier-checkpoint` to
-`run_sglang.sh` if your paths differ from the cluster defaults.
+### Generation and judging
+
+Run the baseline from the repository root.
 
 ```bash
 uv sync
@@ -134,5 +153,33 @@ bash scripts/run_sglang.sh
 export OPENROUTER_API_KEY="your-key"
 bash scripts/eval.sh
 ```
+
+For other experiments, set `EKO_RUN_NAME` when scoring. Here is the native run.
+
+```bash
+bash scripts/run_native.sh
+EKO_RUN_NAME=qwen3.8-27b-native bash scripts/eval.sh
+```
+
+Pass `--max-samples 3` to both commands for a small run. Use `--dry-run`
+with `eval.sh` to estimate the cost of scoring saved responses.
+
+To generate all eight experiments one at a time, run
+
+```bash
+for script in scripts/run_*.sh; do bash "$script"; done
+```
+
+Each lead set uses the same responses for all three OpenRouter judges.
+[Muse Ember](https://openrouter.ai/meta/muse-ember) writes `scores.jsonl`.
+[DeepSeek V4.1 Flash](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017)
+and [MiniMax M4](https://openrouter.ai/minimax/minimax-m4) each write
+`scores-<provider>-<model>.jsonl`. Each judge resumes independently.
+`scores.mean.summary.json` averages tasks scored by all three judges and
+counts other eligible tasks as `unmatched`.
+
+`--batch-size` limits concurrent requests across judges (default 8).
+Transient failures and malformed scores get up to two retries. Rerun the
+same command to retry missing or failed dialogues or scores.
 
 See [toolbox/README.md](toolbox/README.md) to add or ablate tools in regular and benchmark runs.

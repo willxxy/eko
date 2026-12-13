@@ -97,9 +97,14 @@ def answer(agent, events, prompt, timeout, max_steps, *, images=()):
         elif event.type == "response":
             steps += 1
             text, code = event.value
-            text = response_text(text)
-            if code is None and text.endswith(core.DONE_MARKER):
-                final = text.removesuffix(core.DONE_MARKER).rstrip()
+            try:
+                text = core.response_body(text)
+            except ValueError as error:
+                return {"status": "error", "error": str(error), "trace": trace}
+            # Rejected Python blocks also have code=None, even if followed by <done/>.
+            if (code is None and text.endswith(core.DONE_MARKER)
+                    and not any(core.opening_fence(line) for line in text.splitlines())):
+                final = text.removesuffix(core.DONE_MARKER).strip()
             elif steps >= max_steps:
                 return {"status": "error", "error": f"Reached {max_steps} model steps",
                         "trace": trace}
@@ -233,7 +238,7 @@ def run_case(case, ecg_dir, factory, tools, args):
                 environment = host.agent_environment(runtime, tool_env, python_env=args.python_env)
                 agent = host.AgentProcess(host.agent_command(
                     workspace, runtime, sandbox=sandbox, feral=False, name="Eko",
-                    python_timeout=args.python_timeout, tool_env=tool_env,
+                    max_steps=args.max_steps, python_timeout=args.python_timeout, tool_env=tool_env,
                     python_env=args.python_env),
                     env={} if sandbox else environment)
                 resources.callback(agent.stop)

@@ -71,15 +71,15 @@ class BeatLandmarks:
         return median(values, *self.RANGES[name])
 
     def intervals(self, start: str, end: str, *, require_increasing=False) -> np.ndarray:
-        """Drop missing landmark pairs and count both endpoints, as ECG-Agent does."""
+        """Count both endpoints and keep missing beats as NaN for RR alignment."""
         starts = np.asarray(self.waves.get(start, []), dtype=float)
         ends = np.asarray(self.waves.get(end, []), dtype=float)
         count = min(starts.size, ends.size)
         starts, ends = starts[:count], ends[:count]
-        valid = ~np.isnan(starts) & ~np.isnan(ends)
+        durations = (ends - starts + 1) / self.sampling_rate * 1000
         if require_increasing:
-            valid &= ends > starts
-        return (ends[valid] - starts[valid] + 1) / self.sampling_rate * 1000
+            durations[ends <= starts] = np.nan
+        return durations
 
 
 @dataclass

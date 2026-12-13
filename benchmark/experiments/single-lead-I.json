@@ -3,14 +3,17 @@
   "split": "test",
   "leads": ["I"],
   "run": {
-    "tools": ["measurement", "classification"],
-    "output": "benchmark-results/single-lead-I/responses.jsonl"
+    "provider": "sglang",
+    "model": "Qwen/Qwen3.8-27B",
+    "tools": ["measurement", "classification"]
   },
   "score": {
     "reference_dataset": "gustmd0121/single-lead-I-ecg-mtd-dataset-gt",
     "reference_split": "test",
-    "judge_model": "google/gemini-2.5-pro",
-    "responses": "benchmark-results/single-lead-I/responses.jsonl",
-    "output": "benchmark-results/single-lead-I/scores-gemini-2.5-pro.jsonl"
+    "judge_model": "meta/muse-ember",
+    "additional_judges": [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "minimax/minimax-m4"
+    ]
   }
 }

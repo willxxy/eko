@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from eko import response_body
 from toolbox.leads import LEADS, keep_leads, measurement_lead, select_leads
 
 DATASET = "gustmd0121/12-lead-ecg-mtd-dataset"
@@ -30,12 +31,7 @@ def append(stream, row):
 
 
 def response_text(text):
-    """Remove Qwen reasoning; its opening tag may be prefilled by the template."""
-    if "</think>" in text:
-        return text.split("</think>", 1)[1].strip()
-    if "<think>" in text:
-        raise ValueError("Response contains an unclosed reasoning block")
-    return text.strip()
+    return response_body(text).strip()
 
 
 def reference_responses(dialogue):

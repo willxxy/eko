@@ -4,6 +4,7 @@
   "run": {
     "paradigm": "native",
     "tools": ["measurement", "classification"],
+    "delineator": "neurokit",
     "output": "benchmark-results/12-lead/native/responses.jsonl"
   },
   "score": {

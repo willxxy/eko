@@ -124,6 +124,18 @@ need image input. The scripts connect to the servers you start.
 | 6 | 30007 | `run_neurokit_ecgfounder.sh` | NeuroKit2 + ECGFounder | `qwen3.8-27b-neurokit-ecgfounder` |
 | 7 | 30008 | `run_plot_no_tools.sh` | CodeAct + plot, no tools | `qwen3.8-27b-image` |
 
+### Other Qwen models
+
+For model-size comparisons (CodeAct, NeuroKit2 + W2V), serve each model on its
+assigned GPU and port alongside `run_sglang.sh` on GPU 0 / port 30001.
+
+| GPU | Port | Script in `scripts/` | Model | `EKO_RUN_NAME` |
+| --- | --- | --- | --- | --- |
+| 1 | 30002 | `run_qwen3_32b.sh` | `Qwen/Qwen3-32B` | `qwen3-32b` |
+| 2 | 30003 | `run_qwen3.5_4b.sh` | `Qwen/Qwen3.5-4B` | `qwen3.5-4b` |
+| 3 | 30004 | `run_qwen3.5_9b.sh` | `Qwen/Qwen3.5-9B` | `qwen3.5-9b` |
+| 4 | 30005 | `run_qwen3.5_27b.sh` | `Qwen/Qwen3.5-27B` | `qwen3.5-27b` |
+
 Run one script at a time from the repository root. Each runs 12-lead, Lead I,
 then Lead II sequentially using [three shared configs](benchmark/experiments).
 [Cluster paths](scripts/common.sh) include separate 12-lead and single-lead
@@ -164,10 +176,26 @@ EKO_RUN_NAME=qwen3.8-27b-native bash scripts/eval.sh
 Pass `--max-samples 3` to both commands for a small run. Use `--dry-run`
 with `eval.sh` to estimate the cost of scoring saved responses.
 
-To generate all eight experiments one at a time, run
+To generate all eight `Qwen3.8-27B` experiments one at a time, run
 
 ```bash
-for script in scripts/run_*.sh; do bash "$script"; done
+for script in \
+  scripts/run_sglang.sh \
+  scripts/run_runet_ecgfounder.sh \
+  scripts/run_runet_w2v.sh \
+  scripts/run_plot.sh \
+  scripts/run_native.sh \
+  scripts/run_freeform.sh \
+  scripts/run_neurokit_ecgfounder.sh \
+  scripts/run_plot_no_tools.sh; do
+  bash "$script"
+done
+```
+
+To generate the four other Qwen model runs one at a time, run
+
+```bash
+for script in scripts/run_qwen*.sh; do bash "$script"; done
 ```
 
 Each lead set uses the same responses for all three OpenRouter judges.

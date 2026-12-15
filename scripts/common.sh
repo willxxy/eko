@@ -1,4 +1,4 @@
-# Shared cluster paths for the Qwen3.8-27B launchers.
+# Shared cluster paths for benchmark launchers.
 ECG_DIR=/p01/whan/ecg_agent/ECG-Agent-Play/data/ptbxl_preprocessed/mat_files
 W2V_CHECKPOINT=/p01/whan/ecg_agent/ECG-Agent-Play/outputs/2026-10-30/14-45-06/checkpoints/checkpoint_best.pt
 ECG_FOUNDER_1_CHECKPOINT=/p01/whan/eko/1_lead_ECGFounder.pth

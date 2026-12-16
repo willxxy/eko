@@ -1,14 +1,20 @@
 """Run from the Eko repo in its existing Python environment."""
 
 import argparse
-from contextlib import ExitStack
-from functools import partial
+import atexit
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, suppress
+import http.client
+import json
 from io import BytesIO
 import os
 from pathlib import Path
 import queue
 import shutil
 from tempfile import TemporaryDirectory
+import threading
+import time
+import urllib.request
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -16,17 +22,16 @@ from scipy.io import savemat
 
 import eko
 import host
-import providers
+from providers.chat import ChatCompletions, chat_message
 from benchmark.run import answer
-from website_server import DEFAULT_PORTS, LEADS, read_ecg, serve
+from ecg_chat import DEFAULT_PORTS, LEADS, read_ecg, serve
 from toolbox.measurements.tool import DELINEATORS
 from toolbox.registry import TOOLS, Toolbox
 
 Image.MAX_IMAGE_PIXELS = None
 
 PROMPT = """Answer the user's request directly and accurately.
-You may answer directly, call any of the available ECG tools, write and run your
-own Python code or custom analysis tools, or combine them whenever helpful.
+You may answer directly or write and run Python code when helpful.
 Print and verify computed results before drawing conclusions, and state clearly
 when something cannot be determined from the available data."""
 
@@ -104,52 +109,137 @@ def prepare_input(workspace, kind, raw, toolbox):
         png, inline = rgb_plot(raw)
         (workspace / "plot.png").write_bytes(png)
         return (
-            "Attached ECG image: plot.png (RGB). You can inspect the image directly "
-            "and/or write Python code (for example with PIL, NumPy, or SciPy) to crop, "
-            "zoom, measure, or analyze plot.png. No record.mat waveform file is attached."
+            "Attached image: plot.png (RGB). First examine the image to determine "
+            "whether it is an ECG. If it is an ECG, analyze it according to the "
+            "user's query; otherwise respond appropriately to the image and query. "
+            "You can inspect the image directly and/or write Python code (for example "
+            "with PIL, NumPy, or SciPy) to crop, zoom, measure, or analyze plot.png. "
+            "No record.mat waveform file is attached."
         ), (inline,)
     return "No file is attached. Answer directly or run Python code when helpful.", ()
 
 
-def chat(messages, kind, raw, *, toolbox, factory):
-    with TemporaryDirectory(dir="/tmp") as directory, ExitStack() as resources:
-        workspace, runtime = Path(directory) / "workspace", Path(directory) / "runtime"
-        workspace.mkdir()
-        runtime.mkdir()
-        context, images = prepare_input(workspace, kind, raw, toolbox)
-        tool_env = toolbox.start(resources, workspace, runtime, sandbox=True)
+def _fallback_answer(trace):
+    for event in reversed(trace):
+        if event.get("type") == "result":
+            break
+        if event.get("type") != "response" or event.get("python") is not None:
+            continue
+        try:
+            text = eko.response_body(event["text"])
+        except ValueError:
+            continue
+        if any(eko.opening_fence(line) for line in text.splitlines()):
+            continue
+        text = text.removesuffix(eko.DONE_MARKER).strip()
+        if text:
+            return text
+    return ""
 
-        def new_conversation():
-            backend = factory()
-            for i, message in enumerate(messages[:-1]):
-                if message["role"] == "user":
-                    parts = (eko.Text(message["content"]),) + (images if i == 0 else ())
-                    turn = eko.user_message((eko.Input(eko.TERMINAL, parts),))
+
+def _query_max_context(sglang_url, model, api_key=None):
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    for path in ("/v1/models", "/get_server_info"):
+        try:
+            req = urllib.request.Request(sglang_url.rstrip("/") + path, headers=headers)
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                data = json.loads(resp.read())
+            if isinstance(data.get("data"), list):
+                items = data["data"]
+                data = next((m for m in items if m.get("id") == model), items[0] if items else {})
+            for key in ("max_model_len", "context_length", "max_context_len"):
+                if isinstance(data.get(key), int) and data[key] > 0:
+                    return data[key]
+        except Exception:
+            pass
+    return None
+
+
+class _TrackedChat(ChatCompletions):
+    def __init__(self, endpoint, model, api_key, max_tokens, stats, emit_ref=None):
+        super().__init__("SGLang", endpoint, model, api_key, max_tokens)
+        self.stats = stats
+        self.emit_ref = emit_ref
+
+    def generate(self, system, messages, on_text):
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, *map(chat_message, messages)],
+            "max_tokens": self.max_tokens,
+            "temperature": 0.0,
+            "top_p": 1.0,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        connect = http.client.HTTPSConnection if self.url.scheme == "https" else http.client.HTTPConnection
+        conn = connect(self.url.hostname, self.url.port, timeout=300)
+        headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})}
+        parts, prompt_toks, comp_toks, total_toks, finish = [], 0, 0, 0, None
+        saw_reasoning = False
+        t0 = time.monotonic()
+        try:
+            conn.connect()
+            self.socket = conn.sock
+            if self.interrupted.is_set():
+                raise InterruptedError
+            conn.request("POST", self.url.path, json.dumps(payload).encode(), headers)
+            with conn.getresponse() as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"SGLang HTTP {resp.status}: {resp.read().decode(errors='replace')}")
+                for line in resp:
+                    if self.interrupted.is_set():
+                        raise InterruptedError
+                    if not line.startswith(b"data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if raw == b"[DONE]":
+                        break
+                    event = json.loads(raw)
+                    if event.get("error"):
+                        raise RuntimeError(f"SGLang: {event['error']}")
+                    if usage := event.get("usage"):
+                        prompt_toks = int(usage.get("prompt_tokens") or prompt_toks)
+                        comp_toks = int(usage.get("completion_tokens") or comp_toks)
+                        total_toks = int(usage.get("total_tokens") or total_toks)
+                    for choice in event.get("choices", []):
+                        finish = choice.get("finish_reason") or finish
+                        delta = choice.get("delta") or {}
+                        emit = self.emit_ref[0] if self.emit_ref else None
+                        if reasoning := (delta.get("reasoning_content") or delta.get("reasoning")):
+                            saw_reasoning = True
+                            if emit:
+                                emit({"type": "delta", "text": reasoning})
+                        if text := delta.get("content"):
+                            if saw_reasoning and emit:
+                                emit({"type": "delta", "text": "\n\n"})
+                                saw_reasoning = False
+                            parts.append(text)
+                            on_text(text)
                 else:
-                    text = message["content"] + "\n" + eko.DONE_MARKER
-                    turn = eko.Message("assistant", (eko.Text(text),))
-                backend.messages.append(turn)
-            return backend
-
-        server = host.ModelServer(runtime / "model.sock", new_conversation, PROMPT + "\n\n" + context)
-        server.start()
-        resources.callback(server.close)
-        command = host.agent_command(
-            workspace, runtime, sandbox=True, feral=False, name=eko.NAME,
-            max_steps=MAX_STEPS, tool_env=tool_env,
-        )
-        agent = host.AgentProcess(command, env={})
-        resources.callback(agent.stop)
-        events = queue.Queue()
-        agent.observer = events.put
-        agent.wait_ready()
-        result = answer(
-            agent, events, messages[-1]["content"], timeout=300, max_steps=MAX_STEPS,
-            images=images if len(messages) == 1 else (),
-        )
-        if result["status"] != "ok":
-            raise RuntimeError(result["error"])
-        return result["response"]
+                    raise RuntimeError("SGLang stream ended before [DONE]")
+        except Exception:
+            if self.interrupted.is_set():
+                raise InterruptedError from None
+            raise
+        finally:
+            self.socket = None
+            conn.close()
+        if finish != "stop":
+            raise RuntimeError(f"SGLang completion ended with {finish!r}")
+        used = total_toks or (prompt_toks + comp_toks)
+        if used:
+            self.stats["tokens"] += used
+            self.stats["context_tokens"] = used
+        self.stats["gen_tokens"] += comp_toks
+        self.stats["gen_time"] += time.monotonic() - t0
+        if (emit := self.emit_ref[0] if self.emit_ref else None) and (used or comp_toks):
+            gen_toks, gen_time = self.stats["gen_tokens"], self.stats["gen_time"]
+            emit({
+                "type": "usage",
+                "tokens": self.stats["tokens"],
+                "tokens_per_sec": round(gen_toks / gen_time, 1) if gen_toks > 0 and gen_time > 0 else None,
+            })
+        return "".join(parts), used
 
 
 def main():
@@ -158,6 +248,7 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.getenv("AGENT_PORT", DEFAULT_PORTS["agent"])))
     parser.add_argument("--sglang-url", default=os.getenv("SGLANG_URL", "http://127.0.0.1:30001"))
     parser.add_argument("--model", default=os.getenv("EKO_AGENT_MODEL", "Qwen/Qwen3.8-27B"))
+    parser.add_argument("--max-context-length", type=int, default=int(os.getenv("AGENT_MAX_CONTEXT", "0")) or None)
     parser.add_argument("--delineator", choices=DELINEATORS, default="neurokit")
     for tool in TOOLS.values():
         tool.add_arguments(parser)
@@ -167,9 +258,138 @@ def main():
         parser.error("Provide --classifier-checkpoint and --delineator-checkpoint to load all tools.")
     if not shutil.which("bwrap"):
         parser.error("Eko's Python sandbox requires Bubblewrap (bwrap).")
+
     toolbox = Toolbox(args)
-    factory = providers.factory("sglang", args.model, 4096, sglang_url=args.sglang_url)
-    serve("agent", partial(chat, toolbox=toolbox, factory=factory), port=args.port, host=args.host)
+    endpoint = f"{args.sglang_url.rstrip('/')}/v1/chat/completions"
+    api_key = os.environ.get("SGLANG_API_KEY")
+    lock = threading.Lock()
+    state = {"session": None, "max_tokens": args.max_context_length}
+    # Keep bwrap's parent thread alive across HTTP requests (Linux PR_SET_PDEATHSIG).
+    spawner = ThreadPoolExecutor(max_workers=1)
+
+    def max_tokens():
+        if state["max_tokens"] is None:
+            state["max_tokens"] = _query_max_context(args.sglang_url, args.model, api_key)
+        return state["max_tokens"]
+
+    def close_session():
+        if session := state["session"]:
+            state["session"] = None
+            session["resources"].close()
+
+    def info():
+        session = state["session"]
+        return {"tokens": session["stats"]["tokens"] if session else 0, "max_tokens": max_tokens()}
+
+    def reset():
+        if session := state["session"]:
+            if session["agent"].proc.poll() is None:
+                with suppress(OSError):
+                    session["agent"].interrupt()
+        with lock:
+            close_session()
+
+    def start_session(kind, raw, seed, *, prior_tokens=0):
+        resources = ExitStack()
+        try:
+            directory = resources.enter_context(TemporaryDirectory(dir="/tmp"))
+            workspace, runtime = Path(directory) / "workspace", Path(directory) / "runtime"
+            workspace.mkdir()
+            runtime.mkdir()
+            context, images = prepare_input(workspace, kind, raw, toolbox)
+            tool_env = toolbox.start(resources, workspace, runtime, sandbox=True) if kind == "xml" else {}
+            stats = {"tokens": prior_tokens, "context_tokens": 0, "gen_tokens": 0, "gen_time": 0.0}
+            emit_ref = [None]
+
+            def new_conversation():
+                backend = _TrackedChat(endpoint, args.model, api_key, 4096, stats, emit_ref=emit_ref)
+                for i, message in enumerate(seed):
+                    if message["role"] == "user":
+                        parts = (eko.Text(message["content"]),) + (images if i == 0 else ())
+                        backend.messages.append(eko.user_message((eko.Input(eko.TERMINAL, parts),)))
+                    else:
+                        backend.messages.append(eko.Message("assistant", (eko.Text(message["content"] + "\n" + eko.DONE_MARKER),)))
+                return backend
+
+            instructions = f"{PROMPT}\n\n{context}\n\nEnd each completed user answer with {eko.DONE_MARKER}."
+            server = host.ModelServer(runtime / "model.sock", new_conversation, instructions)
+            server.start()
+            resources.callback(server.close)
+            command = host.agent_command(
+                workspace, runtime, sandbox=True, feral=False, name=eko.NAME,
+                max_steps=MAX_STEPS, tool_env=tool_env,
+            )
+            agent = spawner.submit(host.AgentProcess, command, env={}).result()
+
+            def stop_agent():
+                try:
+                    agent.stop()
+                except OSError:
+                    for stream in (agent.proc.stdin, agent.proc.stdout, agent.proc.stderr):
+                        if stream is not None and not stream.closed:
+                            with suppress(OSError):
+                                stream.close()
+
+            resources.callback(stop_agent)
+            events = queue.Queue()
+
+            def observe(event):
+                if emit := emit_ref[0]:
+                    if event.type == "delta":
+                        emit({"type": "delta", "text": str(event.value)})
+                    elif event.type == "result":
+                        emit({"type": "result", "output": event.value.output, "returncode": event.value.returncode})
+                    elif event.type == "state" and event.value in ("thinking", "running Python"):
+                        emit({"type": "status", "text": "Running Python…" if event.value == "running Python" else "Thinking…"})
+                events.put(event)
+
+            agent.observer = observe
+            agent.wait_ready()
+            return {"resources": resources, "agent": agent, "events": events, "images": images, "stats": stats, "emit": emit_ref, "visible": list(seed)}
+        except Exception:
+            resources.close()
+            raise
+
+    def chat(messages, kind, raw, emit=None):
+        with lock:
+            session = state["session"]
+            if not (session and len(messages) > 1 and session["visible"] == messages[:-1] and session["agent"].proc.poll() is None):
+                prior_tokens = session["stats"]["tokens"] if (session and len(messages) > 1 and session["visible"] == messages[:-1]) else 0
+                close_session()
+                session = state["session"] = start_session(kind, raw, messages[:-1], prior_tokens=prior_tokens)
+            limit = max_tokens()
+            if limit and session["stats"]["context_tokens"] >= limit:
+                raise ValueError("Token limit reached. Restart the conversation to continue.")
+            session["stats"]["gen_tokens"] = 0
+            session["stats"]["gen_time"] = 0.0
+            session["emit"][0] = emit
+            try:
+                result = answer(
+                    session["agent"], session["events"], messages[-1]["content"],
+                    timeout=300, max_steps=MAX_STEPS,
+                    images=session["images"] if len(messages) == 1 else (),
+                )
+            finally:
+                session["emit"][0] = None
+            reply = result["response"] if result["status"] == "ok" else (
+                _fallback_answer(result.get("trace", ())) if result.get("error") == "No completed answer" else ""
+            )
+            if not reply:
+                close_session()
+                if result.get("error") == "Interrupted":
+                    raise InterruptedError("Interrupted")
+                raise RuntimeError(result["error"])
+            session["visible"] = [*messages, {"role": "assistant", "content": reply}]
+            gen_toks, gen_time = session["stats"]["gen_tokens"], session["stats"]["gen_time"]
+            return {
+                "answer": reply,
+                "tokens": session["stats"]["tokens"],
+                "max_tokens": max_tokens(),
+                "tokens_per_sec": round(gen_toks / gen_time, 1) if gen_toks > 0 and gen_time > 0 else None,
+            }
+
+    atexit.register(reset)
+    serve("agent", chat, port=args.port, host=args.host, info=info, reset=reset)
 
 
 if __name__ == "__main__":

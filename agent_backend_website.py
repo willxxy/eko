@@ -89,34 +89,48 @@ def rgb_plot(raw):
             return png, eko.Image("image/jpeg", jpg)
 
 
-def prepare_input(workspace, kind, raw, toolbox):
+def attach_file(workspace, attachment, counts, toolbox):
+    if attachment is None:
+        return "", ()
+    kind, raw = attachment
+    n = counts[kind] + 1
     if kind == "xml":
-        savemat(workspace / "record.mat", {
-            "feats": read_ecg(raw, 500),
+        name = "record.mat" if n == 1 else f"record_{n}.mat"
+        signal = read_ecg(raw, 500)
+        savemat(workspace / name, {
+            "feats": signal,
             "curr_sample_rate": 500,
             "channel_names": LEADS,
             "measurement_lead": "II",
         })
-        return (
-            "Attached ECG signal: record.mat (load with scipy.io.loadmat). "
+        counts[kind] = n
+        note = (
+            f"Attached ECG signal: {name} (load with scipy.io.loadmat). "
             "'feats' has shape (12, samples) in mV in PTB-XL / standard 12-lead order "
             f"({', '.join(LEADS)}), 'curr_sample_rate' is 500 Hz, 'channel_names' lists "
-            "the lead names, and 'measurement_lead' is 'II'.\n\n"
-            "Available prebuilt ECG tools (you can call any of these or write your own Python):\n\n"
-            + toolbox.prompt
-        ), ()
+            "the lead names, and 'measurement_lead' is 'II'."
+        )
+        if n == 1 and toolbox.prompt:
+            note += (
+                "\n\nAvailable prebuilt ECG tools (examples use record.mat; "
+                "substitute the attached filename, or write your own Python):\n\n"
+                + toolbox.prompt
+            )
+        return note, ()
     if kind == "image":
+        name = "plot.png" if n == 1 else f"plot_{n}.png"
         png, inline = rgb_plot(raw)
-        (workspace / "plot.png").write_bytes(png)
-        return (
-            "Attached image: plot.png (RGB). First examine the image to determine "
+        (workspace / name).write_bytes(png)
+        counts[kind] = n
+        note = (
+            f"Attached image: {name} (RGB). First examine the image to determine "
             "whether it is an ECG. If it is an ECG, analyze it according to the "
             "user's query; otherwise respond appropriately to the image and query. "
             "You can inspect the image directly and/or write Python code (for example "
-            "with PIL, NumPy, or SciPy) to crop, zoom, measure, or analyze plot.png. "
-            "No record.mat waveform file is attached."
-        ), (inline,)
-    return "No file is attached. Answer directly or run Python code when helpful.", ()
+            f"with PIL, NumPy, or SciPy) to crop, zoom, measure, or analyze {name}."
+        )
+        return note, (inline,)
+    raise ValueError("Unsupported file type.")
 
 
 def _fallback_answer(trace):
@@ -289,29 +303,36 @@ def main():
         with lock:
             close_session()
 
-    def start_session(kind, raw, seed, *, prior_tokens=0):
+    def start_session(seed, seed_files, *, prior_tokens=0):
         resources = ExitStack()
         try:
             directory = resources.enter_context(TemporaryDirectory(dir="/tmp"))
             workspace, runtime = Path(directory) / "workspace", Path(directory) / "runtime"
             workspace.mkdir()
             runtime.mkdir()
-            context, images = prepare_input(workspace, kind, raw, toolbox)
-            tool_env = toolbox.start(resources, workspace, runtime, sandbox=True) if kind == "xml" else {}
+            counts = {"xml": 0, "image": 0}
+            seeded = []
+            for message, attachment in zip(seed, seed_files, strict=True):
+                if message["role"] == "user":
+                    note, images = attach_file(workspace, attachment, counts, toolbox)
+                    text = f"{note}\n\n{message['content']}" if note else message["content"]
+                    seeded.append(("user", (eko.Text(text), *images)))
+                else:
+                    seeded.append(("assistant", (eko.Text(message["content"] + "\n" + eko.DONE_MARKER),)))
+            tool_env = toolbox.start(resources, workspace, runtime, sandbox=True)
             stats = {"tokens": prior_tokens, "context_tokens": 0, "gen_tokens": 0, "gen_time": 0.0}
             emit_ref = [None]
 
             def new_conversation():
                 backend = _TrackedChat(endpoint, args.model, api_key, 4096, stats, emit_ref=emit_ref)
-                for i, message in enumerate(seed):
-                    if message["role"] == "user":
-                        parts = (eko.Text(message["content"]),) + (images if i == 0 else ())
+                for role, parts in seeded:
+                    if role == "user":
                         backend.messages.append(eko.user_message((eko.Input(eko.TERMINAL, parts),)))
                     else:
-                        backend.messages.append(eko.Message("assistant", (eko.Text(message["content"] + "\n" + eko.DONE_MARKER),)))
+                        backend.messages.append(eko.Message("assistant", parts))
                 return backend
 
-            instructions = f"{PROMPT}\n\n{context}\n\nEnd each completed user answer with {eko.DONE_MARKER}."
+            instructions = f"{PROMPT}\n\nEnd each completed user answer with {eko.DONE_MARKER}."
             server = host.ModelServer(runtime / "model.sock", new_conversation, instructions)
             server.start()
             resources.callback(server.close)
@@ -345,30 +366,53 @@ def main():
 
             agent.observer = observe
             agent.wait_ready()
-            return {"resources": resources, "agent": agent, "events": events, "images": images, "stats": stats, "emit": emit_ref, "visible": list(seed)}
+            return {
+                "resources": resources,
+                "agent": agent,
+                "events": events,
+                "workspace": workspace,
+                "counts": counts,
+                "stats": stats,
+                "emit": emit_ref,
+                "visible": list(seed),
+                "files": list(seed_files),
+            }
         except Exception:
             resources.close()
             raise
 
-    def chat(messages, kind, raw, emit=None):
+    def chat(messages, files, emit=None):
         with lock:
             session = state["session"]
-            if not (session and len(messages) > 1 and session["visible"] == messages[:-1] and session["agent"].proc.poll() is None):
-                prior_tokens = session["stats"]["tokens"] if (session and len(messages) > 1 and session["visible"] == messages[:-1]) else 0
+            same_history = (
+                session is not None
+                and len(messages) > 1
+                and session["visible"] == messages[:-1]
+                and session["files"] == files[:-1]
+            )
+            if not (same_history and session["agent"].proc.poll() is None):
+                prior_tokens = session["stats"]["tokens"] if same_history else 0
                 close_session()
-                session = state["session"] = start_session(kind, raw, messages[:-1], prior_tokens=prior_tokens)
+                session = state["session"] = start_session(
+                    messages[:-1], files[:-1], prior_tokens=prior_tokens,
+                )
             limit = max_tokens()
             if limit and session["stats"]["context_tokens"] >= limit:
                 raise ValueError("Token limit reached. Restart the conversation to continue.")
+            note, images = attach_file(session["workspace"], files[-1], session["counts"], toolbox)
+            prompt = f"{note}\n\n{messages[-1]['content']}" if note else messages[-1]["content"]
             session["stats"]["gen_tokens"] = 0
             session["stats"]["gen_time"] = 0.0
             session["emit"][0] = emit
             try:
                 result = answer(
-                    session["agent"], session["events"], messages[-1]["content"],
+                    session["agent"], session["events"], prompt,
                     timeout=300, max_steps=MAX_STEPS,
-                    images=session["images"] if len(messages) == 1 else (),
+                    images=images,
                 )
+            except Exception:
+                close_session()
+                raise
             finally:
                 session["emit"][0] = None
             reply = result["response"] if result["status"] == "ok" else (
@@ -380,6 +424,7 @@ def main():
                     raise InterruptedError("Interrupted")
                 raise RuntimeError(result["error"])
             session["visible"] = [*messages, {"role": "assistant", "content": reply}]
+            session["files"] = [*files, None]
             gen_toks, gen_time = session["stats"]["gen_tokens"], session["stats"]["gen_time"]
             return {
                 "answer": reply,

@@ -136,29 +136,42 @@ def read_ecg(xml, target_rate, *, target_length=None):
     return signal
 
 
-def parse_request(data):
-    messages = data.get("messages") if isinstance(data, dict) else None
-    if not isinstance(messages, list) or len(messages) % 2 != 1:
-        raise ValueError("Send a conversation ending in a user message.")
-    for i, message in enumerate(messages):
-        role = "assistant" if i % 2 else "user"
-        if (not isinstance(message, dict) or set(message) != {"role", "content"}
-                or message["role"] != role or not isinstance(message["content"], str)
-                or not message["content"].strip()):
-            raise ValueError("Expected alternating user and assistant text.")
-
-    if set(data) - {"messages", "file"}:
-        raise ValueError("Only messages and an optional file are accepted.")
-    file = data.get("file")
+def _parse_file(file):
     if file is None:
-        return messages, None, None
+        return None
     if (not isinstance(file, dict) or file.get("type") not in ("xml", "image")
             or not isinstance(file.get("data"), str)):
         raise ValueError("Attach a single ECG XML or image.")
     raw = base64.b64decode(file["data"], validate=True)
     if not raw:
         raise ValueError("Attached file is empty.")
-    return messages, file["type"], raw
+    return file["type"], raw
+
+
+def parse_request(data):
+    messages = data.get("messages") if isinstance(data, dict) else None
+    if not isinstance(messages, list) or len(messages) % 2 != 1:
+        raise ValueError("Send a conversation ending in a user message.")
+    if set(data) - {"messages", "file"}:
+        raise ValueError("Only messages and an optional file are accepted.")
+
+    cleaned, files = [], []
+    for i, message in enumerate(messages):
+        role = "assistant" if i % 2 else "user"
+        allowed = {"role", "content", "file"} if role == "user" else {"role", "content"}
+        if (not isinstance(message, dict) or not {"role", "content"} <= set(message) <= allowed
+                or message["role"] != role or not isinstance(message["content"], str)
+                or not message["content"].strip()):
+            raise ValueError("Expected alternating user and assistant text.")
+        cleaned.append({"role": role, "content": message["content"]})
+        files.append(_parse_file(message.get("file")) if role == "user" else None)
+
+    top_file = _parse_file(data.get("file"))
+    if top_file is not None:
+        if any(files):
+            raise ValueError("Specify file either at top level or per message, not both.")
+        files[0] = top_file
+    return cleaned, files
 
 
 def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None):
@@ -198,7 +211,7 @@ def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None):
                 size = int(self.headers.get("Content-Length", 0))
                 if size <= 0:
                     return self.reply(400, {"error": "Empty request."})
-                messages, kind, raw = parse_request(json.loads(self.rfile.read(size)))
+                messages, files = parse_request(json.loads(self.rfile.read(size)))
             except ValueError as error:
                 return self.reply(400, {"error": str(error)})
 
@@ -223,7 +236,7 @@ def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None):
                             closed = True
 
                 try:
-                    result = chat(messages, kind, raw, emit=emit)
+                    result = chat(messages, files, emit=emit)
                 except InterruptedError:
                     emit({"type": "error", "error": "Interrupted."})
                 except ValueError as error:
@@ -236,7 +249,7 @@ def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None):
                 return
 
             try:
-                result = chat(messages, kind, raw)
+                result = chat(messages, files)
             except ValueError as error:
                 return self.reply(400, {"error": str(error)})
             except Exception:

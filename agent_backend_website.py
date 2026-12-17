@@ -25,8 +25,7 @@ import host
 from providers.chat import ChatCompletions, chat_message
 from benchmark.run import answer
 from website_server import DEFAULT_PORTS, LEADS, read_ecg, serve
-from toolbox.measurements.tool import DELINEATORS
-from toolbox.registry import TOOLS, Toolbox
+from toolbox.registry import Toolbox
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -36,6 +35,7 @@ Print and verify computed results before drawing conclusions, and state clearly
 when something cannot be determined from the available data."""
 
 MAX_STEPS = 20
+AGENT_TOOLS = ("delineation", "classification")
 
 
 def _to_rgb(image):
@@ -263,13 +263,14 @@ def main():
     parser.add_argument("--sglang-url", default=os.getenv("SGLANG_URL", "http://127.0.0.1:30001"))
     parser.add_argument("--model", default=os.getenv("EKO_AGENT_MODEL", "Qwen/Qwen3.8-27B"))
     parser.add_argument("--max-context-length", type=int, default=int(os.getenv("AGENT_MAX_CONTEXT", "0")) or None)
-    parser.add_argument("--delineator", choices=DELINEATORS, default="neurokit")
-    for tool in TOOLS.values():
-        tool.add_arguments(parser)
-    parser.set_defaults(tools=list(TOOLS))
+    parser.add_argument("--classifier-checkpoint", type=Path, help="W2V classifier checkpoint")
+    parser.add_argument("--classifier-device")
+    parser.add_argument("--delineator-checkpoint", type=Path, help="R-U-Net delineator checkpoint")
+    parser.add_argument("--delineator-device")
+    parser.set_defaults(tools=list(AGENT_TOOLS), classifier="w2v", delineator="runet")
     args = parser.parse_args()
     if not args.classifier_checkpoint or not args.delineator_checkpoint:
-        parser.error("Provide --classifier-checkpoint and --delineator-checkpoint to load all tools.")
+        parser.error("Provide --classifier-checkpoint (W2V) and --delineator-checkpoint (R-U-Net).")
     if not shutil.which("bwrap"):
         parser.error("Eko's Python sandbox requires Bubblewrap (bwrap).")
 

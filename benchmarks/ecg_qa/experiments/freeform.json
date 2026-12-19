@@ -1,0 +1,12 @@
+{
+  "dataset": "benchmarks/ecg_qa/test.json",
+  "run": {
+    "paradigm": "freeform",
+    "tools": [],
+    "output": "benchmark-results/ecg-qa/freeform/responses.jsonl"
+  },
+  "score": {
+    "responses": "benchmark-results/ecg-qa/freeform/responses.jsonl",
+    "output": "benchmark-results/ecg-qa/freeform/scores.jsonl"
+  }
+}

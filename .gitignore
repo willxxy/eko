@@ -11,3 +11,4 @@ old/
 benchmark-results-newest/
 _IJCAI_2027__Autonomous_ECG_Interpretation_Agent/
 *.pth
+eko_ecg_qa_cot/

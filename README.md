@@ -137,7 +137,7 @@ assigned GPU and port alongside `run_sglang.sh` on GPU 0 / port 30001.
 | 4 | 30005 | `run_qwen3.5_27b.sh` | `Qwen/Qwen3.5-27B` | `qwen3.5-27b` |
 
 Run one script at a time from the repository root. Each runs 12-lead, Lead I,
-then Lead II sequentially using [three shared configs](benchmark/experiments).
+then Lead II sequentially using [three shared configs](benchmarks/ecg_mtd/experiments).
 [Cluster paths](scripts/common.sh) include separate 12-lead and single-lead
 ECGFounder checkpoints. Results go to `benchmark-results/<lead>/<run name>/`.
 

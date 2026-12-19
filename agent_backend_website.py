@@ -23,7 +23,6 @@ from scipy.io import savemat
 import eko
 import host
 from providers.chat import ChatCompletions, chat_message
-from benchmark.run import answer
 from website_server import DEFAULT_PORTS, LEADS, read_ecg, serve
 from toolbox.registry import Toolbox
 
@@ -133,22 +132,49 @@ def attach_file(workspace, attachment, counts, toolbox):
     raise ValueError("Unsupported file type.")
 
 
-def _fallback_answer(trace):
-    for event in reversed(trace):
-        if event.get("type") == "result":
-            break
-        if event.get("type") != "response" or event.get("python") is not None:
-            continue
+def _answer(agent, events, prompt, *, images, timeout):
+    """Wait for the agent to finish the current turn before accepting another."""
+    agent.send(prompt, images=images)
+    deadline = time.monotonic() + timeout
+    steps = 0
+    reply = ""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"User turn exceeded {timeout:g} seconds")
         try:
-            text = eko.response_body(event["text"])
-        except ValueError:
+            event = events.get(timeout=min(remaining, .2))
+        except queue.Empty:
+            if agent.proc.poll() is not None:
+                raise RuntimeError("Agent exited before completing the user turn")
             continue
-        if any(eko.opening_fence(line) for line in text.splitlines()):
+
+        if event.type == "error":
+            if str(event.value) == "Interrupted":
+                raise InterruptedError("Interrupted")
+            raise RuntimeError(str(event.value))
+        if event.type == "state" and event.value == "idle" and steps:
+            if not reply:
+                raise RuntimeError("No completed answer")
+            return reply
+        if event.type == "result":
+            reply = ""
+        if event.type != "response":
             continue
-        text = text.removesuffix(eko.DONE_MARKER).strip()
-        if text:
-            return text
-    return ""
+
+        steps += 1
+        text, code = event.value
+        try:
+            text = eko.response_body(text)
+        except ValueError as error:
+            raise RuntimeError(str(error)) from error
+        if code is None and not any(eko.opening_fence(line) for line in text.splitlines()):
+            # A standalone completion marker can follow the last prose answer.
+            reply = text.removesuffix(eko.DONE_MARKER).strip() or reply
+            if text.endswith(eko.DONE_MARKER):
+                continue
+        if steps >= MAX_STEPS:
+            raise RuntimeError(f"Reached {MAX_STEPS} model steps")
 
 
 def _query_max_context(sglang_url, model, api_key=None):
@@ -406,24 +432,13 @@ def main():
             session["stats"]["gen_time"] = 0.0
             session["emit"][0] = emit
             try:
-                result = answer(
-                    session["agent"], session["events"], prompt,
-                    timeout=300, max_steps=MAX_STEPS,
-                    images=images,
-                )
+                reply = _answer(session["agent"], session["events"], prompt,
+                                images=images, timeout=300)
             except Exception:
                 close_session()
                 raise
             finally:
                 session["emit"][0] = None
-            reply = result["response"] if result["status"] == "ok" else (
-                _fallback_answer(result.get("trace", ())) if result.get("error") == "No completed answer" else ""
-            )
-            if not reply:
-                close_session()
-                if result.get("error") == "Interrupted":
-                    raise InterruptedError("Interrupted")
-                raise RuntimeError(result["error"])
             session["visible"] = [*messages, {"role": "assistant", "content": reply}]
             session["files"] = [*files, None]
             gen_toks, gen_time = session["stats"]["gen_tokens"], session["stats"]["gen_time"]

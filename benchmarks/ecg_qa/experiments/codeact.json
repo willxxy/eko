@@ -1,0 +1,12 @@
+{
+  "dataset": "benchmarks/ecg_qa/test.json",
+  "run": {
+    "paradigm": "codeact",
+    "tools": ["measurement", "classification"],
+    "output": "benchmark-results/ecg-qa/codeact/responses.jsonl"
+  },
+  "score": {
+    "responses": "benchmark-results/ecg-qa/codeact/responses.jsonl",
+    "output": "benchmark-results/ecg-qa/codeact/scores.jsonl"
+  }
+}

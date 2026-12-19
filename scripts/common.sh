@@ -25,8 +25,8 @@ run_leads() {
 
     # A failed dialogue returns 1. Finish the other lead sets before reporting it.
     echo "Generating $run_name / $lead"
-    uv run python -m benchmark.run \
-      --config "benchmark/experiments/$lead.json" \
+    uv run python -m benchmarks.ecg_mtd.run \
+      --config "benchmarks/ecg_mtd/experiments/$lead.json" \
       --ecg-dir "$ECG_DIR" \
       --output "benchmark-results/$lead/$run_name/responses.jsonl" \
       "${tools[@]}" "$@" || status=$?

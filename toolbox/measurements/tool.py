@@ -4,7 +4,7 @@ from ..base import Tool
 from ..leads import measurement_lead
 from .ecg_analysis import PANEL
 
-DELINEATORS = ("runet", "neurokit")
+DELINEATORS = ("neurokit", "runet")
 DELINEATOR_ENV = "EKO_MEASUREMENT_DELINEATOR"
 
 

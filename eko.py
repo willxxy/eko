@@ -166,6 +166,7 @@ class Eko:
                  observer: Callable[[Event], None] | None = None,
                  name: str = NAME, context: int = 0,
                  clean_workspace: bool = False,
+                 max_steps: int | None = None,
                  python_timeout: float = PYTHON_TIMEOUT) -> None:
         self.cwd = cwd.resolve()
         self.feral = feral
@@ -177,6 +178,8 @@ class Eko:
         if clean_workspace:
             self.system += f"\n{CLEAN_WORKSPACE}\n"
         self.context = context
+        self._max_steps = max_steps
+        self._steps = 0
         self.python_timeout = python_timeout
         self.context_notice = 0
         self.opening_inputs: tuple[Input, ...] | None = None
@@ -278,6 +281,7 @@ class Eko:
 
     def receive(self) -> tuple[Input, ...] | None:
         """Wait for one input, then batch everything already queued behind it."""
+        self._steps = 0
         self.set_state("idle")
         self.interrupted.clear()
         first = self.inbox.get()
@@ -330,10 +334,19 @@ class Eko:
         if reply.role != "assistant":
             raise ValueError("model must return an assistant message")
         response = message_text(reply)
-        body = response.rstrip()
+        try:
+            body = response_body(response)
+        except ValueError:
+            self.emit(Event("response", (response, None)))
+            raise
         segments = response_segments(body)
         code, feedback = _parse_action(segments)
         self.emit(Event("response", (response, code)))
+
+        self._steps += 1
+        done = code is None and not feedback and not self.feral and body.endswith(DONE_MARKER)
+        if not done and self._steps == self._max_steps:
+            raise RuntimeError(f"Reached {self._max_steps} model steps")
 
         if code is not None:
             result = self.execute(code)
@@ -342,7 +355,7 @@ class Eko:
                 return None
             inputs = (Input(PYTHON, (Text(result.output or "(no output)"),),
                             result.returncode),)
-        elif feedback or self.feral or not body.endswith(DONE_MARKER):
+        elif not done:
             nudge = feedback or (FERAL_NUDGE if self.feral else NUDGE)
             inputs = (Input(HARNESS, (Text(nudge),)),)
         else:
@@ -489,6 +502,16 @@ PROVENANCE_HEADER = re.compile(
     r".*$")
 
 
+def response_body(text: str) -> str:
+    """Remove Qwen reasoning while preserving Markdown indentation."""
+    # The template may prefill the opening tag.
+    if "</think>" in text:
+        return text.split("</think>", 1)[1].rstrip()
+    if "<think>" in text:
+        raise ValueError("Response contains an unclosed reasoning block")
+    return text.rstrip()
+
+
 def opening_fence(line: str) -> int:
     """Return the backtick count for an executable Python fence."""
     match = OPEN_FENCE.fullmatch(line.rstrip("\r\n"))
@@ -528,7 +551,7 @@ def response_segments(text: str) -> list[tuple[str, str, bool]]:
 
 def executable_python(text: str) -> str | None:
     """Accept one complete action ending the response; reject ambiguous drafts."""
-    code, feedback = _parse_action(response_segments(text.rstrip()))
+    code, feedback = _parse_action(response_segments(response_body(text)))
     if feedback:
         raise ValueError(feedback)
     return code
@@ -793,6 +816,7 @@ def serve(cwd: Path, model_socket: Path, *, prompt: str | None = None,
           feral: bool = False, name: str = NAME,
           socket_path: Path | None = None, context: int = 0,
           clean_workspace: bool = False,
+          max_steps: int | None = None,
           python_timeout: float = PYTHON_TIMEOUT) -> None:
     """Run the agent using JSON-lines stdin, stdout, and model socket."""
     if os.getpid() == 1:
@@ -808,7 +832,7 @@ def serve(cwd: Path, model_socket: Path, *, prompt: str | None = None,
     agent = Eko(
         cwd, Model(model_socket), feral, socket_path=socket_path,
         observer=lambda event: write(encode_event(event)), name=name,
-        context=context, clean_workspace=clean_workspace,
+        context=context, clean_workspace=clean_workspace, max_steps=max_steps,
         python_timeout=python_timeout)
     agent.start(prompt)
     write({"type": "ready", "session": str(agent.socket_path)})
@@ -849,6 +873,7 @@ def main() -> None:
     parser.add_argument("--name", default=NAME)
     parser.add_argument("--feral", action="store_true")
     parser.add_argument("--context", type=int, default=0)
+    parser.add_argument("--max-steps", type=int)
     parser.add_argument(
         "--python-timeout", type=float,
         default=float(os.environ.get("EKO_PYTHON_TIMEOUT", PYTHON_TIMEOUT)),
@@ -857,6 +882,8 @@ def main() -> None:
     # Temporary experiment flag; remove after the workspace-hygiene evaluation.
     parser.add_argument("--clean-workspace", action="store_true")
     args = parser.parse_args()
+    if args.max_steps is not None and args.max_steps <= 0:
+        parser.error("--max-steps must be greater than zero")
     if args.python_timeout <= 0:
         parser.error("--python-timeout must be greater than zero")
     cwd = args.cwd.expanduser().resolve()
@@ -866,7 +893,7 @@ def main() -> None:
         parser.error("no model service; set EKO_MODEL")
     serve(cwd, args.model_socket, prompt=args.prompt, feral=args.feral,
           name=args.name, socket_path=args.session_socket, context=args.context,
-          clean_workspace=args.clean_workspace,
+          clean_workspace=args.clean_workspace, max_steps=args.max_steps,
           python_timeout=args.python_timeout)
 
 

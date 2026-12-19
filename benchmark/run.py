@@ -25,10 +25,13 @@ from .plot import ecg_png
 
 console = Console(highlight=False)
 PARADIGMS = ("codeact", "native", "freeform")
-BENCHMARKS = ("ecg-mtd", "ecg-qa")
-INSTRUCTION = """You are a world-renowned cardiac electrophysiologist. Respond directly to the user's latest question. Keep the answers concise. Interpret findings when relevant.
-ECG: record.mat with {leads}.
-The file contains waveforms, not findings. {tool_instruction}
+SHARED_GUIDANCE = """You are a cardiac electrophysiologist. Answer the user's latest question directly and concisely. Interpret findings when relevant.
+Match your vocabulary and sentence structure to the English level shown in the user's messages.
+
+ECG: record.mat with {leads}. The file contains waveforms, not findings.
+On follow-ups, reuse prior results and flag any conflicting values the user cites."""
+INSTRUCTION = SHARED_GUIDANCE + """
+{tool_instruction}
 
 {tool_prompts}
 
@@ -38,7 +41,7 @@ User: {query}"""
 FREEFORM_GUIDANCE = (
     "No prebuilt ECG tools are available. Write and run Python code to load and analyze "
     "record.mat before making new claims about this ECG, and print your results before answering. "
-    "Reuse prior results for follow-ups. General questions and farewells do not require code. "
+    "General questions and farewells do not require code. "
     "If a question cannot be answered from the waveform alone, state the limitation."
 )
 RECORD_FORMAT = (
@@ -47,9 +50,8 @@ RECORD_FORMAT = (
     "unselected leads are zeroed), 'curr_sample_rate' is the sampling rate in Hz, "
     "and 'measurement_lead' is the default measurement lead."
 )
-NATIVE_SYSTEM = """You are a world-renowned cardiac electrophysiologist. Respond directly to the user's latest question. Keep the answers concise. Interpret findings when relevant.
-ECG: record.mat with {leads}.
-The file contains waveforms, not findings. Call the appropriate available tool before making new claims about this ECG. Reuse prior tool results for follow-ups. General questions and farewells do not require tools. If the available tools cannot answer a question, state the limitation."""
+NATIVE_SYSTEM = SHARED_GUIDANCE + """
+Call the appropriate tool before making new claims about this ECG. General questions and farewells do not require tools. If the available tools cannot answer a question, state the limitation."""
 IMAGE_PROMPT = "Here is the ECG plotted with {leads}."
 
 
@@ -58,9 +60,8 @@ def instruction(tools, leads, query, *, paradigm="codeact"):
         return INSTRUCTION.format(leads=leads, query=query,
                                   tool_instruction=FREEFORM_GUIDANCE,
                                   tool_prompts=RECORD_FORMAT)
-    guidance = ("Run the appropriate available tool before making new claims about this ECG. "
-                "Execute tools with Python and print their results before answering. "
-                "Reuse prior tool results for follow-ups. General questions and farewells do not require tools. "
+    guidance = ("Before making new claims about this ECG, run the appropriate tool in Python and print the results. "
+                "General questions and farewells do not require tools. "
                 "If the available tools cannot answer a question, state the limitation."
                 if tools.prompt else "No ECG tools are available. State when ECG findings cannot be determined.")
     return INSTRUCTION.format(leads=leads, query=query, tool_instruction=guidance,
@@ -99,9 +100,14 @@ def answer(agent, events, prompt, timeout, max_steps, *, images=()):
         elif event.type == "response":
             steps += 1
             text, code = event.value
-            text = response_text(text)
-            if code is None and text.endswith(core.DONE_MARKER):
-                final = text.removesuffix(core.DONE_MARKER).rstrip()
+            try:
+                text = core.response_body(text)
+            except ValueError as error:
+                return {"status": "error", "error": str(error), "trace": trace}
+            # Rejected Python blocks also have code=None, even if followed by <done/>.
+            if (code is None and text.endswith(core.DONE_MARKER)
+                    and not any(core.opening_fence(line) for line in text.splitlines())):
+                final = text.removesuffix(core.DONE_MARKER).strip()
             elif steps >= max_steps:
                 return {"status": "error", "error": f"Reached {max_steps} model steps",
                         "trace": trace}
@@ -243,7 +249,7 @@ def run_case(case, ecg_dir, factory, tools, args):
                 environment = host.agent_environment(runtime, tool_env, python_env=args.python_env)
                 agent = host.AgentProcess(host.agent_command(
                     workspace, runtime, sandbox=sandbox, feral=False, name="Eko",
-                    python_timeout=args.python_timeout, tool_env=tool_env,
+                    max_steps=args.max_steps, python_timeout=args.python_timeout, tool_env=tool_env,
                     python_env=args.python_env),
                     env={} if sandbox else environment)
                 resources.callback(agent.stop)

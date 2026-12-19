@@ -37,7 +37,7 @@ def add_arguments(parser):
     parser.add_argument("--tools", nargs="*", choices=TOOLS, default=None,
                         help=f"Default: {' '.join(DEFAULT_TOOLS)}. Use --tools alone to disable all.")
     parser.add_argument("--delineator", choices=DELINEATORS, default=DELINEATORS[0],
-                        help="Measurement delineation: runet (default) or ECG-Agent's neurokit")
+                        help="Measurement delineation: ECG-Agent's neurokit (default) or runet")
     for tool in TOOLS.values():
         tool.add_arguments(parser)
 

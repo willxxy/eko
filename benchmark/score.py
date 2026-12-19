@@ -2,13 +2,16 @@
 
 import argparse
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
-from functools import partial
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack
+from http.client import HTTPException
 import json
 from math import ceil, isfinite
 import os
 from pathlib import Path
 import re
+from statistics import mean
+from time import sleep
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -22,6 +25,7 @@ from .data import (append, iter_rows, load_cases, load_references,
 from .prompts import direct_prompt, faithfulness_prompt, quality_prompt, tool_prompt
 
 console = Console(highlight=False)
+MAX_ATTEMPTS = 3
 
 
 def tasks(cases, responses, references):
@@ -90,13 +94,8 @@ def judge(prompt, model, api_key):
         "https://openrouter.ai/api/v1/chat/completions",
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"})
-    try:
-        with urlopen(request, timeout=300) as response:
-            return json.load(response)
-    except HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"OpenRouter judge HTTP {error.code} for {model}: "
-                           f"{detail or error.reason}") from error
+    with urlopen(request, timeout=300) as response:
+        return json.load(response)
 
 
 def judge_text(response):
@@ -129,10 +128,13 @@ def parse_scores(text, metric):
               else {"naturalness": "Naturalness Score", "cefr_adherence": "CEFR Adherence Score"})
     scores = {}
     for name, label in labels.items():
-        match = re.search(rf"^{label}:\s*([1-5])\s*$", text, re.MULTILINE | re.IGNORECASE)
-        if match is None:
-            raise ValueError(f"Judge response must contain '{label}: <1-5>'")
-        scores[name] = int(match[1])
+        # The frozen prompts show literal brackets around each score.
+        matches = re.findall(rf"^[ \t]*{label}:[ \t]*([1-5]|\[[1-5]\])[ \t]*\r?$",
+                             text, re.MULTILINE | re.IGNORECASE)
+        values = {int(value.strip("[]")) for value in matches}
+        if len(values) != 1:
+            raise ValueError(f"Judge response must contain an unambiguous '{label}: <1-5>'")
+        scores[name] = values.pop()
     return scores
 
 
@@ -158,21 +160,93 @@ def estimate_cost(prompts, model, output_tokens):
 
 
 def score(task, model, api_key):
-    row = dict(task)
-    if "status" in row:
-        return row
-    row["raw_response"] = ""
-    response = None
-    try:
-        response = judge(row["prompt"], model, api_key)
-        row["raw_response"] = judge_text(response)
-        row["scores"] = parse_scores(row["raw_response"], row["metric"])
-        row["status"] = "ok"
-    except Exception as error:
-        row.update(status="judge_error", error=str(error))
-        if response is not None:
-            row["judge_response"] = response
+    if "status" in task:
+        return task
+    for attempt in range(MAX_ATTEMPTS):
+        row = {**task, "raw_response": "", "status": "judge_error"}
+        response = None
+        delay = 2 ** attempt
+        try:
+            response = judge(task["prompt"], model, api_key)
+            row["raw_response"] = judge_text(response)
+            row["scores"] = parse_scores(row["raw_response"], task["metric"])
+            row["status"] = "ok"
+            return row
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace").strip()
+            row.update(http_status=error.code,
+                       error=f"OpenRouter judge HTTP {error.code} for {model}: {detail or error.reason}")
+            retry_after = error.headers.get("Retry-After", "") if error.headers else ""
+            if retry_after.isdecimal():
+                delay = max(delay, int(retry_after))
+        except (OSError, HTTPException, ValueError, RuntimeError) as error:
+            row["error"] = str(error)
+            if response is not None:
+                row["judge_response"] = response
+            if isinstance(error, RuntimeError):
+                detail = response.get("error") if isinstance(response, dict) else None
+                if not isinstance(detail, dict) or not isinstance(detail.get("code"), int):
+                    return row
+                row["http_status"] = detail["code"]
+        status = row.get("http_status")
+        if status is not None and status not in (408, 429) and status < 500:
+            return row
+        if attempt + 1 < MAX_ATTEMPTS:
+            sleep(delay)
     return row
+
+
+def score_pending(pending, concurrency):
+    """Keep one shared request limit and yield each result as soon as it finishes."""
+    api_key = os.environ.get("OPENROUTER_API_KEY")
+    if not api_key and any("prompt" in task for _, task in pending):
+        raise SystemExit("Set OPENROUTER_API_KEY to score pending tasks")
+    jobs = iter(pending)
+    active = {}
+    stopped = set()
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        while True:
+            for model, task in jobs:
+                if model in stopped:
+                    continue
+                active[pool.submit(score, task, model, api_key)] = model
+                if len(active) == concurrency:
+                    break
+            if not active:
+                return
+            done, _ = wait(active, return_when=FIRST_COMPLETED)
+            for future in done:
+                model = active.pop(future)
+                row = future.result()
+                # Stop dispatching to inaccessible models, but drain in-flight calls.
+                if row.get("http_status") in (401, 402, 403, 404):
+                    stopped.add(model)
+                yield model, row
+
+
+def resume(output, planned):
+    existing = {row["id"]: row for row in iter_rows(output, missing_ok=True)}
+    results = {}
+    for task in planned:
+        previous = existing.get(task["id"])
+        if (previous and previous["status"] not in ("judge_error", "pending")
+                and all(previous.get(key) == value for key, value in task.items())
+                and ("prompt" in previous) == ("prompt" in task)):
+            results[task["id"]] = previous
+    return results
+
+
+def matched_scores(planned, results):
+    for task in planned:
+        if "status" in task:
+            yield task
+            continue
+        rows = [by_id.get(task["id"]) for by_id in results.values()]
+        if any(row is None or row["status"] != "ok" for row in rows):
+            yield {**task, "status": "unmatched"}
+            continue
+        scores = {name: mean(row["scores"][name] for row in rows) for name in rows[0]["scores"]}
+        yield {**task, "status": "ok", "scores": scores}
 
 
 def summarize(rows, *, group_by="category"):
@@ -199,8 +273,10 @@ def main():
                         help="Judge reference answers; independent of the inference dataset")
     parser.add_argument("--reference-split", default="test")
     parser.add_argument("--judge-model", required=True)
+    parser.add_argument("--additional-judges", nargs="+", default=[], metavar="MODEL",
+                        help="Also score with these models and average jointly scored tasks")
     parser.add_argument("--batch-size", type=int, default=8,
-                        help="Concurrent judge requests per batch (default: 8)")
+                        help="Maximum concurrent requests across all judges (default: 8)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Estimate full scoring cost without scoring or writing files")
     parser.add_argument("--estimate-output-tokens", type=int, default=512,
@@ -210,6 +286,16 @@ def main():
         parser.error("--batch-size must be positive")
     if args.estimate_output_tokens <= 0:
         parser.error("--estimate-output-tokens must be positive")
+    if not isinstance(args.additional_judges, list) or not all(
+            isinstance(model, str) and model.strip() for model in args.additional_judges):
+        parser.error("additional_judges must be a list of model IDs")
+    outputs = {args.judge_model: args.output}
+    for model in args.additional_judges:
+        output = args.output.with_name(f"scores-{model.replace('/', '-')}.jsonl")
+        if model in outputs or output in outputs.values():
+            parser.error("Each judge must have a distinct model and output path")
+        outputs[model] = output
+
     response_config = args.responses.with_suffix(args.responses.suffix + ".config.json")
     if response_config.exists():
         settings = json.loads(response_config.read_text())
@@ -230,61 +316,74 @@ def main():
     planned = list(tasks(cases, responses, references))
     if args.dry_run:
         prompts = [task["prompt"] for task in planned if "prompt" in task]
-        console.print(f"Judge: {args.judge_model}", markup=False)
-        console.print(f"Full run: {len(prompts)} judge calls, {len(planned) - len(prompts)} skipped "
-                      "(includes already scored tasks).")
+        console.print(f"Full run: {len(prompts) * len(outputs)} judge calls, "
+                      f"{len(planned) - len(prompts)} skipped tasks per judge "
+                      "(includes already scored tasks, excludes retries).")
         if not prompts:
             console.print("Estimated scoring cost: $0.0000 USD")
             return
-        try:
-            cost = estimate_cost(prompts, args.judge_model, args.estimate_output_tokens)
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            parser.exit(1, f"Cost estimate unavailable: {error}\n")
-        console.print(f"Estimated scoring cost: ${cost['total_usd']:.4f} USD")
-        console.print(f"  Input: ~{cost['input_tokens']:,} tokens (${cost['input_usd']:.4f})")
-        console.print(f"  Output: ~{cost['output_tokens']:,} tokens (${cost['output_usd']:.4f})")
-        if cost["request_usd"]:
-            console.print(f"  Request fees: ${cost['request_usd']:.4f}")
+        total = 0
+        for model in outputs:
+            console.print(f"Judge: {model}", markup=False)
+            try:
+                cost = estimate_cost(prompts, model, args.estimate_output_tokens)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                parser.exit(1, f"Cost estimate unavailable: {error}\n")
+            total += cost["total_usd"]
+            console.print(f"  Input: ~{cost['input_tokens']:,} tokens (${cost['input_usd']:.4f})")
+            console.print(f"  Output: ~{cost['output_tokens']:,} tokens (${cost['output_usd']:.4f})")
+            if cost["request_usd"]:
+                console.print(f"  Request fees: ${cost['request_usd']:.4f}")
+        console.print(f"Estimated scoring cost: ${total:.4f} USD")
         console.print(f"Assumes 4 characters/input token and {args.estimate_output_tokens} "
                       "output tokens/call, including reasoning; this is not a spending cap.")
         console.print("Uses live OpenRouter catalog rates; routing, caching, pricing tiers, "
                       "and credit purchase fees may change the cost.")
         return
-    settings = {key: value for key, value in vars(args).items()
-                if key not in ("config", "output", "dry_run", "batch_size", "estimate_output_tokens")}
-    save_settings(args.output, {**settings, "history": "generated"})
-    api_key = os.environ["OPENROUTER_API_KEY"]
-    existing = {row["id"]: row for row in iter_rows(args.output, missing_ok=True)}
-    results = []
-    resumed = 0
-    pending = []
-    for task in planned:
-        previous = existing.get(task["id"])
-        if (previous and previous["status"] not in ("judge_error", "pending")
-                and all(previous.get(key) == value for key, value in task.items())
-                and ("prompt" in previous) == ("prompt" in task)):
-            results.append(previous)
-            resumed += 1
-        else:
-            pending.append(task)
+
+    metadata = {"dataset": args.dataset, "split": args.split,
+                "reference_dataset": args.reference_dataset, "reference_split": args.reference_split,
+                "leads": args.leads, "history": "generated"}
+    results = {}
+    for model, output in outputs.items():
+        save_settings(output, {**metadata, "responses": args.responses, "max_samples": args.max_samples,
+                               "judge_model": model})
+        results[model] = resume(output, planned)
+    resumed = {model: len(rows) for model, rows in results.items()}
+    pending = [(model, task) for task in planned for model in outputs
+               if task["id"] not in results[model]]
     detailed = args.max_samples is not None
-    score_task = partial(score, model=args.judge_model, api_key=api_key)
-    with args.output.open("a") as stream, ThreadPoolExecutor(max_workers=args.batch_size) as pool:
-        for start in track(range(0, len(pending), args.batch_size), description="Scoring batches",
-                           console=console, disable=detailed):
-            batch = pending[start:start + args.batch_size]
-            failed = False
-            for row in pool.map(score_task, batch):
-                append(stream, row)
-                results.append(row)
-                if detailed or row["status"] == "judge_error":
-                    scores = ", ".join(f"{key}={value}" for key, value in row.get("scores", {}).items())
-                    detail = row.get("error") or scores
-                    console.print(f"{row['id']}: {row['status']}" + (f" ({detail})" if detail else ""),
-                                  markup=False)
-                failed |= row["status"] == "judge_error"
-            if failed:
-                break
+    with ExitStack() as stack:
+        streams = {model: stack.enter_context(output.open("a")) for model, output in outputs.items()}
+        for model, row in track(score_pending(pending, args.batch_size), total=len(pending),
+                                description="Scoring tasks", console=console, disable=detailed):
+            append(streams[model], row)
+            results[model][row["id"]] = row
+            if detailed or row["status"] == "judge_error":
+                scores = ", ".join(f"{key}={value}" for key, value in row.get("scores", {}).items())
+                detail = row.get("error") or scores
+                console.print(f"{model} {row['id']}: {row['status']}" + (f" ({detail})" if detail else ""),
+                              markup=False)
+
+    metadata.update(dialogues_expected=len(cases), tasks_expected=len(planned),
+                    dialogues_completed=sum(responses.get(c["case_id"], {}).get("status") == "ok"
+                                            for c in cases))
+    failed = False
+    for model, output in outputs.items():
+        console.print(f"Judge: {model}", markup=False)
+        rows = results[model].values()
+        write_summary(output.with_suffix(".summary.json"), rows, {**metadata, "judge_model": model},
+                      resumed=resumed[model])
+        failed |= any(row["status"] == "judge_error" for row in rows)
+    if len(outputs) > 1:
+        console.print("Mean across judges on matched tasks")
+        write_summary(args.output.with_suffix(".mean.summary.json"), list(matched_scores(planned, results)),
+                      {**metadata, "judge_models": list(outputs)})
+    if failed:
+        raise SystemExit(1)
+
+
+def write_summary(path, results, metadata, *, resumed=0):
     counts = Counter(row["status"] for row in results)
     skipped = {status: count for status, count in counts.items()
                if status not in ("ok", "pending", "judge_error")}
@@ -292,19 +391,13 @@ def main():
                  if row.get("category") in ("post_classification", "post_measurement")]
     tool_response = summarize(tool_rows, group_by="metric").get("response", {
         "total": 0, "scored": 0, "status_counts": {}, "means": {}})
-    report = {"dataset": args.dataset, "split": args.split,
-              "reference_dataset": args.reference_dataset,
-              "reference_split": args.reference_split, "leads": args.leads,
-              "history": "generated", "judge_model": args.judge_model,
-              "dialogues_expected": len(cases),
-              "dialogues_completed": sum(responses.get(c["case_id"], {}).get("status") == "ok" for c in cases),
-              "tasks_expected": len(planned), "tasks_recorded": len(results),
-              "tasks_resumed": resumed, "tasks_unprocessed": len(planned) - len(results),
+    expected = metadata["tasks_expected"]
+    report = {**metadata, "tasks_recorded": len(results),
+              "tasks_resumed": resumed, "tasks_unprocessed": expected - len(results),
               "status_counts": dict(counts), "skipped": skipped,
               "metrics": summarize(results), "tool_response": tool_response}
-    path = args.output.with_suffix(".summary.json")
     path.write_text(json.dumps(report, indent=2) + "\n")
-    console.print(f"Tasks: {len(results)}/{len(planned)} recorded, {resumed} reused, "
+    console.print(f"Tasks: {len(results)}/{expected} recorded, {resumed} reused, "
                   f"{report['tasks_unprocessed']} not processed.")
     console.print(f"Scores: {counts['ok']} completed, {counts['judge_error']} failed, "
                   f"{counts['pending']} pending, {sum(skipped.values())} skipped.")
@@ -318,8 +411,6 @@ def main():
     console.print(f"Tool responses: {tool_response['scored']}/{tool_response['total']} scored" +
                   (f"; {means}" if means else ""))
     console.print(f"Summary: {path}", markup=False)
-    if counts["judge_error"]:
-        raise SystemExit(1)
 
 
 if __name__ == "__main__":

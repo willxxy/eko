@@ -9,7 +9,8 @@ def qtc_interval(ecg_path: str) -> float | None:
 
 
 def from_beats(beats) -> float | None:
-    qt_ms = beats.interval("qt")
+    # The first beat has no preceding RR interval.
+    qt_ms = beats.interval("qt")[1:]
     values = [qt / math.sqrt(rr) for qt, rr in zip(qt_ms, beats.rr_seconds) if 0 < rr < 2]
     value = beats.median("qtc", values)
     return round(value, 2) if value is not None else None

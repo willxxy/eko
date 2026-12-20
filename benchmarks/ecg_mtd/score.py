@@ -27,6 +27,15 @@ from .prompts import direct_prompt, faithfulness_prompt, quality_prompt, tool_pr
 console = Console(highlight=False)
 MAX_ATTEMPTS = 3
 TASK_GROUPS = ("tool_response", "direct_response", "faithfulness", "dialogue")
+METRIC_FIELDS = {
+    "response": ("accuracy", "completeness"),
+    "dialogue": ("naturalness", "cefr_adherence"),
+    "faithfulness": ("faithfulness",),
+}
+FAILED_STATUS = {
+    "response": "missing_response",
+    "dialogue": "incomplete_dialogue",
+}
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 PROVIDER_SORTS = ("price", "throughput", "latency")
 
@@ -268,17 +277,33 @@ def matched_scores(planned, results):
 
 def summarize(rows, *, group_by="category"):
     summary = {}
+    totals = {}
     for row in rows:
-        group = row.get(group_by, row["metric"])
-        entry = summary.setdefault(group, {"total": 0, "scored": 0, "status_counts": {}, "means": {}})
+        metric = row["metric"]
+        group = row.get(group_by, metric)
+        entry = summary.setdefault(
+            group,
+            {"total": 0, "scored": 0, "failed": 0, "status_counts": {}, "means": {}, "scored_means": {}},
+        )
+        sums = totals.setdefault(group, {name: 0.0 for name in METRIC_FIELDS[metric]})
         entry["total"] += 1
         status = row["status"]
-        entry["scored"] += status == "ok"
         entry["status_counts"][status] = entry["status_counts"].get(status, 0) + 1
-        for metric, score in row.get("scores", {}).items():
-            entry["means"].setdefault(metric, []).append(score)
-    for entry in summary.values():
-        entry["means"] = {name: sum(values) / len(values) for name, values in entry["means"].items()}
+        if status == "ok":
+            entry["scored"] += 1
+            for name, value in row["scores"].items():
+                sums[name] += value
+        elif status == FAILED_STATUS.get(metric):
+            entry["failed"] += 1
+
+    for group, entry in summary.items():
+        sums = totals[group]
+        # Failed responses and incomplete dialogues score 0 in the main mean.
+        denominator = entry["scored"] + entry["failed"]
+        if denominator:
+            entry["means"] = {name: total / denominator for name, total in sums.items()}
+        if entry["scored"]:
+            entry["scored_means"] = {name: total / entry["scored"] for name, total in sums.items()}
     return summary
 
 
@@ -419,6 +444,12 @@ def main():
         raise SystemExit(1)
 
 
+def _format_group(label, entry):
+    failed = f" ({entry['failed']} failed=0)" if entry["failed"] else ""
+    means = ", ".join(f"{name}={value:.3f}" for name, value in entry["means"].items())
+    return f"{label}: {entry['scored']}/{entry['total']} scored{failed}" + (f"; {means}" if means else "")
+
+
 def write_summary(path, results, metadata, *, resumed=0):
     counts = Counter(row["status"] for row in results)
     skipped = {status: count for status, count in counts.items()
@@ -426,7 +457,7 @@ def write_summary(path, results, metadata, *, resumed=0):
     tool_rows = [row for row in results
                  if row.get("category") in ("post_classification", "post_measurement")]
     tool_response = summarize(tool_rows, group_by="metric").get("response", {
-        "total": 0, "scored": 0, "status_counts": {}, "means": {}})
+        "total": 0, "scored": 0, "failed": 0, "status_counts": {}, "means": {}, "scored_means": {}})
     expected = metadata["tasks_expected"]
     report = {**metadata, "tasks_recorded": len(results),
               "tasks_resumed": resumed, "tasks_unprocessed": expected - len(results),
@@ -440,12 +471,8 @@ def write_summary(path, results, metadata, *, resumed=0):
     for status, count in sorted(skipped.items()):
         console.print(f"  {status}: {count}")
     for group, entry in report["metrics"].items():
-        means = ", ".join(f"{name}={value:.3f}" for name, value in entry["means"].items())
-        console.print(f"{group}: {entry['scored']}/{entry['total']} scored" +
-                      (f"; {means}" if means else ""))
-    means = ", ".join(f"{name}={value:.3f}" for name, value in tool_response["means"].items())
-    console.print(f"Tool responses: {tool_response['scored']}/{tool_response['total']} scored" +
-                  (f"; {means}" if means else ""))
+        console.print(_format_group(group, entry))
+    console.print(_format_group("Tool responses", tool_response))
     console.print(f"Summary: {path}", markup=False)
 
 

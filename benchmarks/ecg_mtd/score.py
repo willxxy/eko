@@ -5,12 +5,13 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from http.client import HTTPException
+from itertools import combinations
 import json
 from math import ceil, isfinite
 import os
 from pathlib import Path
 import re
-from statistics import mean
+from statistics import mean, pvariance, stdev, variance
 from time import sleep
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -262,22 +263,63 @@ def resume(output, planned):
     return results
 
 
+def _quadratic_kappa(first, second):
+    """Quadratic-weighted Cohen's kappa (Fleiss & Cohen, 1973); unweighted kappa on 0/1."""
+    if len(first) < 2:
+        return None
+    mx, my = mean(first), mean(second)
+    expected = pvariance(first, mx) + pvariance(second, my) + (mx - my) ** 2
+    if not expected:
+        return None
+    observed = mean((a - b) ** 2 for a, b in zip(first, second))
+    return 1.0 - observed / expected
+
+
+def _krippendorff_alpha(series):
+    """Interval Krippendorff's alpha on complete ratings (Krippendorff, 2011); nominal on 0/1."""
+    if len(series) < 2 or len(series[0]) < 2:
+        return None
+    total = variance(value for values in series for value in values)
+    if not total:
+        return None
+    within = mean(variance(item) for item in zip(*series))
+    return 1.0 - within / total
+
+
+def _agreement(by_judge):
+    judges = list(by_judge)
+    series = [by_judge[judge] for judge in judges]
+    count = len(series[0])
+    pairwise = {
+        f"{first} vs {second}": {
+            "quadratic_kappa": _quadratic_kappa(by_judge[first], by_judge[second]),
+            "exact": sum(x == y for x, y in zip(by_judge[first], by_judge[second])) / count,
+        }
+        for first, second in combinations(judges, 2)
+    }
+    return {"krippendorff_alpha": _krippendorff_alpha(series), "pairwise": pairwise}
+
+
 def matched_scores(planned, results):
+    judges = list(results)
     for task in planned:
         if "status" in task:
             yield task
             continue
-        rows = [by_id.get(task["id"]) for by_id in results.values()]
+        rows = [results[model].get(task["id"]) for model in judges]
         if any(row is None or row["status"] != "ok" for row in rows):
             yield {**task, "status": "unmatched"}
             continue
+        judge_scores = {model: row["scores"] for model, row in zip(judges, rows)}
         scores = {name: mean(row["scores"][name] for row in rows) for name in rows[0]["scores"]}
-        yield {**task, "status": "ok", "scores": scores}
+        yield {**task, "status": "ok", "scores": scores, "judge_scores": judge_scores}
 
 
-def summarize(rows, *, group_by="category"):
+def summarize(rows, *, group_by="category", judges=None):
     summary = {}
     totals = {}
+    by_judge = {}
+    multi = judges is not None and len(judges) > 1
     for row in rows:
         metric = row["metric"]
         group = row.get(group_by, metric)
@@ -286,6 +328,13 @@ def summarize(rows, *, group_by="category"):
             {"total": 0, "scored": 0, "failed": 0, "status_counts": {}, "means": {}, "scored_means": {}},
         )
         sums = totals.setdefault(group, {name: 0.0 for name in METRIC_FIELDS[metric]})
+        if multi:
+            entry.setdefault("stds", {})
+            entry.setdefault("scored_stds", {})
+            entry.setdefault("agreement", {})
+            judge_values = by_judge.setdefault(
+                group, {name: {judge: [] for judge in judges} for name in METRIC_FIELDS[metric]}
+            )
         entry["total"] += 1
         status = row["status"]
         entry["status_counts"][status] = entry["status_counts"].get(status, 0) + 1
@@ -293,6 +342,10 @@ def summarize(rows, *, group_by="category"):
             entry["scored"] += 1
             for name, value in row["scores"].items():
                 sums[name] += value
+            if multi:
+                for judge in judges:
+                    for name, value in row["judge_scores"][judge].items():
+                        judge_values[name][judge].append(value)
         elif status == FAILED_STATUS.get(metric):
             entry["failed"] += 1
 
@@ -304,6 +357,23 @@ def summarize(rows, *, group_by="category"):
             entry["means"] = {name: total / denominator for name, total in sums.items()}
         if entry["scored"]:
             entry["scored_means"] = {name: total / entry["scored"] for name, total in sums.items()}
+        if not multi:
+            continue
+        judge_values = by_judge[group]
+        if denominator:
+            entry["stds"] = {
+                name: stdev(sum(values) / denominator for values in per_judge.values())
+                for name, per_judge in judge_values.items()
+            }
+        if entry["scored"]:
+            entry["scored_stds"] = {
+                name: stdev(sum(values) / entry["scored"] for values in per_judge.values())
+                for name, per_judge in judge_values.items()
+            }
+            entry["agreement"] = {
+                name: _agreement(per_judge)
+                for name, per_judge in judge_values.items()
+            }
     return summary
 
 
@@ -438,31 +508,47 @@ def main():
         failed |= any(row["status"] == "judge_error" for row in rows)
     if len(outputs) > 1:
         console.print("Mean across judges on matched tasks")
+        judges = list(outputs)
         write_summary(args.output.with_suffix(".mean.summary.json"), list(matched_scores(planned, results)),
-                      {**metadata, "judge_models": list(outputs)})
+                      {**metadata, "judge_models": judges}, judges=judges)
     if failed:
         raise SystemExit(1)
 
 
 def _format_group(label, entry):
     failed = f" ({entry['failed']} failed=0)" if entry["failed"] else ""
-    means = ", ".join(f"{name}={value:.3f}" for name, value in entry["means"].items())
+    stds = entry.get("stds", {})
+    agreement = entry.get("agreement", {})
+    parts = []
+    for name, value in entry["means"].items():
+        text = f"{name}={value:.3f}"
+        if name in stds:
+            text += f"±{stds[name]:.3f}"
+        alpha = agreement.get(name, {}).get("krippendorff_alpha")
+        if alpha is not None:
+            text += f" (alpha={alpha:.3f})"
+        parts.append(text)
+    means = ", ".join(parts)
     return f"{label}: {entry['scored']}/{entry['total']} scored{failed}" + (f"; {means}" if means else "")
 
 
-def write_summary(path, results, metadata, *, resumed=0):
+def write_summary(path, results, metadata, *, resumed=0, judges=None):
     counts = Counter(row["status"] for row in results)
     skipped = {status: count for status, count in counts.items()
                if status not in ("ok", "pending", "judge_error")}
     tool_rows = [row for row in results
                  if row.get("category") in ("post_classification", "post_measurement")]
-    tool_response = summarize(tool_rows, group_by="metric").get("response", {
-        "total": 0, "scored": 0, "failed": 0, "status_counts": {}, "means": {}, "scored_means": {}})
+    empty_tool = {
+        "total": 0, "scored": 0, "failed": 0, "status_counts": {}, "means": {}, "scored_means": {},
+    }
+    if judges is not None and len(judges) > 1:
+        empty_tool.update(stds={}, scored_stds={}, agreement={})
+    tool_response = summarize(tool_rows, group_by="metric", judges=judges).get("response", empty_tool)
     expected = metadata["tasks_expected"]
     report = {**metadata, "tasks_recorded": len(results),
               "tasks_resumed": resumed, "tasks_unprocessed": expected - len(results),
               "status_counts": dict(counts), "skipped": skipped,
-              "metrics": summarize(results), "tool_response": tool_response}
+              "metrics": summarize(results, judges=judges), "tool_response": tool_response}
     path.write_text(json.dumps(report, indent=2) + "\n")
     console.print(f"Tasks: {len(results)}/{expected} recorded, {resumed} reused, "
                   f"{report['tasks_unprocessed']} not processed.")

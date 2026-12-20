@@ -148,6 +148,12 @@ class ChatCompletions(Conversation):
             raise RuntimeError(f"{self.name} finished with 'tool_calls' but returned no tool calls")
         if not tool_calls and not text.strip():
             raise RuntimeError("Model produced no text or tool calls")
+        body = text.split("</think>", 1)[1] if "</think>" in text else text
+        if not tool_calls and "<tool_call>" in body:
+            raise RuntimeError(
+                f"{self.name} returned unparsed <tool_call> text; "
+                "start the server with --tool-call-parser (e.g. qwen3_coder)"
+            )
         self.context_used = used
         return text, tool_calls
 

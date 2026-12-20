@@ -10,10 +10,10 @@
   "score": {
     "reference_dataset": "gustmd0121/single-lead-II-ecg-mtd-dataset-gt",
     "reference_split": "test",
-    "judge_model": "meta/muse-ember",
+    "judge_model": "meta/muse-ember-1.1",
     "additional_judges": [
-      "deepseek/deepseek-v4.1-flash-1017",
-      "minimax/minimax-m4"
+      "deepseek/deepseek-v4.1-flash-1214",
+      "mistralai/mistral-5-flash"
     ]
   }
 }

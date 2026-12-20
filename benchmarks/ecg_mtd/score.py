@@ -26,6 +26,14 @@ from .prompts import direct_prompt, faithfulness_prompt, quality_prompt, tool_pr
 
 console = Console(highlight=False)
 MAX_ATTEMPTS = 3
+TASK_GROUPS = ("tool_response", "direct_response", "faithfulness", "dialogue")
+
+
+def task_group(task):
+    if task["metric"] == "response":
+        return ("direct_response" if task["category"] == "direct_response"
+                else "tool_response")
+    return task["metric"]
 
 
 def tasks(cases, responses, references):
@@ -275,6 +283,8 @@ def main():
     parser.add_argument("--judge-model", required=True)
     parser.add_argument("--additional-judges", nargs="+", default=[], metavar="MODEL",
                         help="Also score with these models and average jointly scored tasks")
+    parser.add_argument("--tasks", nargs="+", choices=TASK_GROUPS, default=list(TASK_GROUPS),
+                        help="Task groups to score (default: all four)")
     parser.add_argument("--batch-size", type=int, default=8,
                         help="Maximum concurrent requests across all judges (default: 8)")
     parser.add_argument("--dry-run", action="store_true",
@@ -289,6 +299,10 @@ def main():
     if not isinstance(args.additional_judges, list) or not all(
             isinstance(model, str) and model.strip() for model in args.additional_judges):
         parser.error("additional_judges must be a list of model IDs")
+    if not isinstance(args.tasks, list) or not args.tasks or any(
+            group not in TASK_GROUPS for group in args.tasks):
+        parser.error(f"tasks must be drawn from: {', '.join(TASK_GROUPS)}")
+    selected_tasks = [group for group in TASK_GROUPS if group in set(args.tasks)]
     outputs = {args.judge_model: args.output}
     for model in args.additional_judges:
         output = args.output.with_name(f"scores-{model.replace('/', '-')}.jsonl")
@@ -313,7 +327,8 @@ def main():
     cases = load_cases(args.dataset, args.split, args.max_samples)
     references = load_references(args.reference_dataset, args.reference_split)
     responses = {row["case_id"]: row for row in iter_rows(args.responses)}
-    planned = list(tasks(cases, responses, references))
+    planned = [task for task in tasks(cases, responses, references)
+               if task_group(task) in selected_tasks]
     if args.dry_run:
         prompts = [task["prompt"] for task in planned if "prompt" in task]
         console.print(f"Full run: {len(prompts) * len(outputs)} judge calls, "
@@ -365,7 +380,7 @@ def main():
                 console.print(f"{model} {row['id']}: {row['status']}" + (f" ({detail})" if detail else ""),
                               markup=False)
 
-    metadata.update(dialogues_expected=len(cases), tasks_expected=len(planned),
+    metadata.update(tasks=selected_tasks, dialogues_expected=len(cases), tasks_expected=len(planned),
                     dialogues_completed=sum(responses.get(c["case_id"], {}).get("status") == "ok"
                                             for c in cases))
     failed = False

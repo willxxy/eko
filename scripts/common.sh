@@ -28,7 +28,7 @@ run_leads() {
     uv run python -m benchmarks.ecg_mtd.run \
       --config "benchmarks/ecg_mtd/experiments/$lead.json" \
       --ecg-dir "$ECG_DIR" \
-      --output "benchmark-results/$lead/$run_name/responses.jsonl" \
+      --output "benchmark-results/ecg_mtd/$lead/$run_name/responses.jsonl" \
       "${tools[@]}" "$@" || status=$?
     if (( status > 1 )); then return "$status"; fi
   done

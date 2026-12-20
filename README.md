@@ -90,6 +90,7 @@ uv run python host.py --provider sglang \
 
 For Qwen3 reasoning models, launch SGLang with `--reasoning-parser qwen3` to
 [separate reasoning from final content](https://docs.sglang.io/docs/advanced_features/separate_reasoning).
+For native tool calling (`run_native.sh`), also pass `--tool-call-parser qwen3_coder`.
 
 ## ECG-Agent adaptation
 

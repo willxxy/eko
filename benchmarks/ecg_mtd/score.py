@@ -27,6 +27,7 @@ from .prompts import direct_prompt, faithfulness_prompt, quality_prompt, tool_pr
 
 console = Console(highlight=False)
 MAX_ATTEMPTS = 3
+MIN_JUDGES = 2
 TASK_GROUPS = ("tool_response", "direct_response", "faithfulness", "dialogue")
 METRIC_FIELDS = {
     "response": ("accuracy", "completeness"),
@@ -301,24 +302,49 @@ def _agreement(by_judge):
 
 
 def matched_scores(planned, results):
-    judges = list(results)
     for task in planned:
         if "status" in task:
             yield task
             continue
-        rows = [results[model].get(task["id"]) for model in judges]
-        if any(row is None or row["status"] != "ok" for row in rows):
+        judge_scores = {}
+        for model, by_id in results.items():
+            row = by_id.get(task["id"])
+            if row is not None and row["status"] == "ok":
+                judge_scores[model] = row["scores"]
+        if len(judge_scores) < MIN_JUDGES:
             yield {**task, "status": "unmatched"}
             continue
-        judge_scores = {model: row["scores"] for model, row in zip(judges, rows)}
-        scores = {name: mean(row["scores"][name] for row in rows) for name in rows[0]["scores"]}
+        scores = {name: mean(values[name] for values in judge_scores.values())
+                  for name in METRIC_FIELDS[task["metric"]]}
         yield {**task, "status": "ok", "scores": scores, "judge_scores": judge_scores}
+
+
+def _summarize_judges(entry, ratings, judges, fields):
+    entry.update(stds={}, scored_stds={}, agreement={})
+    # Every agreement statistic uses the same fully rated items.
+    complete = [item for item in ratings if all(judge in item for judge in judges)]
+    for name in fields:
+        values = [[item[judge][name] for item in ratings if judge in item] for judge in judges]
+        if ratings:
+            values = [scores for scores in values if scores]
+            scored = [mean(scores) for scores in values]
+            entry["scored_means"][name] = mean(scored)
+            entry["scored_stds"][name] = stdev(scored)
+        if ratings or entry["failed"]:
+            # Only agent failures contribute zeros. Missing judge ratings are omitted.
+            penalized = [sum(scores) / (len(scores) + entry["failed"]) for scores in values]
+            entry["means"][name] = mean(penalized)
+            entry["stds"][name] = stdev(penalized)
+        if complete:
+            entry["agreement"][name] = _agreement({
+                judge: [item[judge][name] for item in complete] for judge in judges
+            })
 
 
 def summarize(rows, *, group_by="category", judges=None):
     summary = {}
     totals = {}
-    by_judge = {}
+    ratings = {}
     multi = judges is not None and len(judges) > 1
     for row in rows:
         metric = row["metric"]
@@ -329,51 +355,31 @@ def summarize(rows, *, group_by="category", judges=None):
         )
         sums = totals.setdefault(group, {name: 0.0 for name in METRIC_FIELDS[metric]})
         if multi:
-            entry.setdefault("stds", {})
-            entry.setdefault("scored_stds", {})
-            entry.setdefault("agreement", {})
-            judge_values = by_judge.setdefault(
-                group, {name: {judge: [] for judge in judges} for name in METRIC_FIELDS[metric]}
-            )
+            ratings.setdefault(group, [])
         entry["total"] += 1
         status = row["status"]
         entry["status_counts"][status] = entry["status_counts"].get(status, 0) + 1
         if status == "ok":
             entry["scored"] += 1
+            if multi:
+                ratings[group].append(row["judge_scores"])
+                continue
             for name, value in row["scores"].items():
                 sums[name] += value
-            if multi:
-                for judge in judges:
-                    for name, value in row["judge_scores"][judge].items():
-                        judge_values[name][judge].append(value)
         elif status == FAILED_STATUS.get(metric):
             entry["failed"] += 1
 
     for group, entry in summary.items():
         sums = totals[group]
+        if multi:
+            _summarize_judges(entry, ratings[group], judges, sums.keys())
+            continue
         # Failed responses and incomplete dialogues score 0 in the main mean.
         denominator = entry["scored"] + entry["failed"]
         if denominator:
             entry["means"] = {name: total / denominator for name, total in sums.items()}
         if entry["scored"]:
             entry["scored_means"] = {name: total / entry["scored"] for name, total in sums.items()}
-        if not multi:
-            continue
-        judge_values = by_judge[group]
-        if denominator:
-            entry["stds"] = {
-                name: stdev(sum(values) / denominator for values in per_judge.values())
-                for name, per_judge in judge_values.items()
-            }
-        if entry["scored"]:
-            entry["scored_stds"] = {
-                name: stdev(sum(values) / entry["scored"] for values in per_judge.values())
-                for name, per_judge in judge_values.items()
-            }
-            entry["agreement"] = {
-                name: _agreement(per_judge)
-                for name, per_judge in judge_values.items()
-            }
     return summary
 
 

@@ -199,13 +199,9 @@ To generate the four other Qwen model runs one at a time, run
 for script in scripts/run_qwen*.sh; do bash "$script"; done
 ```
 
-Each lead set uses the same responses for all three OpenRouter judges.
-[Muse Ember](https://openrouter.ai/meta/muse-ember) writes `scores.jsonl`.
-[DeepSeek V4.1 Flash](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017)
-and [MiniMax M4](https://openrouter.ai/minimax/minimax-m4) each write
-`scores-<provider>-<model>.jsonl`. Each judge resumes independently.
-`scores.mean.summary.json` averages tasks scored by all three judges and
-counts other eligible tasks as `unmatched`.
+Each judge scores the same responses and resumes independently.
+Individual scores are saved in `scores.jsonl` and `scores-<provider>-<model>.jsonl`.
+`scores.mean.summary.json` summarizes the results across judges.
 
 `--batch-size` limits concurrent requests across judges (default 8).
 Transient failures and malformed scores get up to two retries. Rerun the

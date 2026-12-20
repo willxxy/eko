@@ -27,6 +27,8 @@ from .prompts import direct_prompt, faithfulness_prompt, quality_prompt, tool_pr
 console = Console(highlight=False)
 MAX_ATTEMPTS = 3
 TASK_GROUPS = ("tool_response", "direct_response", "faithfulness", "dialogue")
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+PROVIDER_SORTS = ("price", "throughput", "latency")
 
 
 def task_group(task):
@@ -95,9 +97,13 @@ def tasks(cases, responses, references):
         yield {**task, "prompt": quality_prompt(dialogue, case["cefr_level"])}
 
 
-def judge(prompt, model, api_key):
+def judge(prompt, model, api_key, *, reasoning_effort=None, provider_sort=None):
     payload = {"model": model, "messages": [{"role": "user", "content": prompt}],
                "stream": False}
+    if reasoning_effort is not None:
+        payload["reasoning"] = {"effort": reasoning_effort}
+    if provider_sort is not None:
+        payload["provider"] = {"sort": provider_sort}
     request = Request(
         "https://openrouter.ai/api/v1/chat/completions",
         data=json.dumps(payload).encode(),
@@ -167,7 +173,7 @@ def estimate_cost(prompts, model, output_tokens):
             "request_usd": request_cost, "total_usd": input_cost + output_cost + request_cost}
 
 
-def score(task, model, api_key):
+def score(task, model, api_key, *, reasoning_effort=None, provider_sort=None):
     if "status" in task:
         return task
     for attempt in range(MAX_ATTEMPTS):
@@ -175,7 +181,8 @@ def score(task, model, api_key):
         response = None
         delay = 2 ** attempt
         try:
-            response = judge(task["prompt"], model, api_key)
+            response = judge(task["prompt"], model, api_key,
+                             reasoning_effort=reasoning_effort, provider_sort=provider_sort)
             row["raw_response"] = judge_text(response)
             row["scores"] = parse_scores(row["raw_response"], task["metric"])
             row["status"] = "ok"
@@ -204,7 +211,7 @@ def score(task, model, api_key):
     return row
 
 
-def score_pending(pending, concurrency):
+def score_pending(pending, concurrency, *, reasoning_effort=None, provider_sort=None):
     """Keep one shared request limit and yield each result as soon as it finishes."""
     api_key = os.environ.get("OPENROUTER_API_KEY")
     if not api_key and any("prompt" in task for _, task in pending):
@@ -217,7 +224,9 @@ def score_pending(pending, concurrency):
             for model, task in jobs:
                 if model in stopped:
                     continue
-                active[pool.submit(score, task, model, api_key)] = model
+                active[pool.submit(score, task, model, api_key,
+                                   reasoning_effort=reasoning_effort,
+                                   provider_sort=provider_sort)] = model
                 if len(active) == concurrency:
                     break
             if not active:
@@ -285,6 +294,10 @@ def main():
                         help="Also score with these models and average jointly scored tasks")
     parser.add_argument("--tasks", nargs="+", choices=TASK_GROUPS, default=list(TASK_GROUPS),
                         help="Task groups to score (default: all four)")
+    parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS, default=None,
+                        help="OpenRouter reasoning.effort for judge calls")
+    parser.add_argument("--provider-sort", choices=PROVIDER_SORTS, default=None,
+                        help="OpenRouter provider.sort routing preference")
     parser.add_argument("--batch-size", type=int, default=8,
                         help="Maximum concurrent requests across all judges (default: 8)")
     parser.add_argument("--dry-run", action="store_true",
@@ -303,6 +316,10 @@ def main():
             group not in TASK_GROUPS for group in args.tasks):
         parser.error(f"tasks must be drawn from: {', '.join(TASK_GROUPS)}")
     selected_tasks = [group for group in TASK_GROUPS if group in set(args.tasks)]
+    if args.reasoning_effort is not None and args.reasoning_effort not in REASONING_EFFORTS:
+        parser.error(f"reasoning_effort must be one of: {', '.join(REASONING_EFFORTS)}")
+    if args.provider_sort is not None and args.provider_sort not in PROVIDER_SORTS:
+        parser.error(f"provider_sort must be one of: {', '.join(PROVIDER_SORTS)}")
     outputs = {args.judge_model: args.output}
     for model in args.additional_judges:
         output = args.output.with_name(f"scores-{model.replace('/', '-')}.jsonl")
@@ -358,7 +375,8 @@ def main():
 
     metadata = {"dataset": args.dataset, "split": args.split,
                 "reference_dataset": args.reference_dataset, "reference_split": args.reference_split,
-                "leads": args.leads, "history": "generated"}
+                "leads": args.leads, "history": "generated",
+                "reasoning_effort": args.reasoning_effort, "provider_sort": args.provider_sort}
     results = {}
     for model, output in outputs.items():
         save_settings(output, {**metadata, "responses": args.responses, "max_samples": args.max_samples,
@@ -370,7 +388,10 @@ def main():
     detailed = args.max_samples is not None
     with ExitStack() as stack:
         streams = {model: stack.enter_context(output.open("a")) for model, output in outputs.items()}
-        for model, row in track(score_pending(pending, args.batch_size), total=len(pending),
+        for model, row in track(score_pending(pending, args.batch_size,
+                                              reasoning_effort=args.reasoning_effort,
+                                              provider_sort=args.provider_sort),
+                                total=len(pending),
                                 description="Scoring tasks", console=console, disable=detailed):
             append(streams[model], row)
             results[model][row["id"]] = row

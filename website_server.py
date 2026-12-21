@@ -136,7 +136,34 @@ def read_ecg(xml, target_rate, *, target_length=None):
     return signal
 
 
-def _parse_file(file):
+def read_ecg_reports(xml):
+    """Extract (original_software, ground_truth) statement lines from a GE MUSE XML."""
+    try:
+        root = ElementTree.fromstring(xml)
+    except (ElementTree.ParseError, LookupError):
+        return [], []
+
+    def _extract(tag):
+        node = root.find(tag)
+        if node is None:
+            return []
+        lines, buf = [], []
+        for stmt in node.findall("DiagnosisStatement"):
+            text = (stmt.findtext("StmtText") or "").strip()
+            flags = {(f.text or "").strip().upper() for f in stmt.findall("StmtFlag")}
+            if text:
+                buf.append(text)
+            if "ENDSLINE" in flags and buf:
+                lines.append(" ".join(buf).replace(" ,", ",").replace("( ", "(").replace(" )", ")"))
+                buf = []
+        if buf:
+            lines.append(" ".join(buf).replace(" ,", ",").replace("( ", "(").replace(" )", ")"))
+        return lines
+
+    return _extract("OriginalDiagnosis"), _extract("Diagnosis")
+
+
+def parse_file(file):
     if file is None:
         return None
     if (not isinstance(file, dict) or file.get("type") not in ("xml", "image")
@@ -146,6 +173,9 @@ def _parse_file(file):
     if not raw:
         raise ValueError("Attached file is empty.")
     return file["type"], raw
+
+
+_parse_file = parse_file
 
 
 def parse_request(data):
@@ -164,9 +194,9 @@ def parse_request(data):
                 or not message["content"].strip()):
             raise ValueError("Expected alternating user and assistant text.")
         cleaned.append({"role": role, "content": message["content"]})
-        files.append(_parse_file(message.get("file")) if role == "user" else None)
+        files.append(parse_file(message.get("file")) if role == "user" else None)
 
-    top_file = _parse_file(data.get("file"))
+    top_file = parse_file(data.get("file"))
     if top_file is not None:
         if any(files):
             raise ValueError("Specify file either at top level or per message, not both.")
@@ -174,11 +204,12 @@ def parse_request(data):
     return cleaned, files
 
 
-def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None):
+def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None, extra=None):
     if port is None:
         port = int(os.getenv(f"{name.upper()}_PORT", DEFAULT_PORTS[name]))
     if not 1 <= port <= 65535:
         raise ValueError(f"Invalid port: {port}")
+    extra = extra or {}
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, data):
@@ -193,28 +224,20 @@ def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def do_GET(self):
-            if self.path != f"/api/{name}":
-                return self.send_error(404)
-            self.reply(200, info() if info else {})
-
-        def do_POST(self):
-            if self.path == f"/api/{name}/reset":
-                if reset:
-                    reset()
-                return self.reply(200, info() if info else {})
-            if self.path != f"/api/{name}":
-                return self.send_error(404)
+        def _read_json(self):
             if self.headers.get_content_type() != "application/json":
-                return self.reply(415, {"error": "Expected JSON."})
+                self.reply(415, {"error": "Expected JSON."})
+                return None
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if size <= 0:
-                    return self.reply(400, {"error": "Empty request."})
-                messages, files = parse_request(json.loads(self.rfile.read(size)))
+                    raise ValueError("Empty request.")
+                return json.loads(self.rfile.read(size))
             except ValueError as error:
-                return self.reply(400, {"error": str(error)})
+                self.reply(400, {"error": str(error)})
+                return None
 
+        def _dispatch(self, fn, label):
             if "text/event-stream" in (self.headers.get("Accept") or "").lower():
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -236,26 +259,62 @@ def serve(name, chat, *, port=None, host="127.0.0.1", info=None, reset=None):
                             closed = True
 
                 try:
-                    result = chat(messages, files, emit=emit)
+                    result = fn(emit)
                 except InterruptedError:
                     emit({"type": "error", "error": "Interrupted."})
                 except ValueError as error:
                     emit({"type": "error", "error": str(error)})
                 except Exception:
                     traceback.print_exc()
-                    emit({"type": "error", "error": f"Generation failed. Check the {name} server."})
+                    emit({"type": "error", "error": f"Generation failed. Check the {label} server."})
                 else:
                     emit({"type": "done", **(result if isinstance(result, dict) else {"answer": result})})
                 return
 
             try:
-                result = chat(messages, files)
+                result = fn(None)
             except ValueError as error:
                 return self.reply(400, {"error": str(error)})
             except Exception:
                 traceback.print_exc()
-                return self.reply(502, {"error": f"Generation failed. Check the {name} server."})
+                return self.reply(502, {"error": f"Generation failed. Check the {label} server."})
             self.reply(200, result if isinstance(result, dict) else {"answer": result})
+
+        def do_GET(self):
+            if self.path == f"/api/{name}":
+                return self.reply(200, info() if info else {})
+            for route, spec in extra.items():
+                if self.path == f"/api/{route}":
+                    fn = spec.get("info")
+                    return self.reply(200, fn() if fn else {})
+            self.send_error(404)
+
+        def do_POST(self):
+            if self.path == f"/api/{name}/reset":
+                if reset:
+                    reset()
+                return self.reply(200, info() if info else {})
+            if self.path == f"/api/{name}":
+                body = self._read_json()
+                if body is None:
+                    return
+                try:
+                    messages, files = parse_request(body)
+                except ValueError as error:
+                    return self.reply(400, {"error": str(error)})
+                return self._dispatch(lambda emit: chat(messages, files, emit=emit), name)
+            for route, spec in extra.items():
+                if self.path == f"/api/{route}/reset":
+                    if fn := spec.get("reset"):
+                        fn()
+                    info_fn = spec.get("info")
+                    return self.reply(200, info_fn() if info_fn else {})
+                if self.path == f"/api/{route}":
+                    body = self._read_json()
+                    if body is None:
+                        return
+                    return self._dispatch(lambda emit, s=spec: s["post"](body, emit=emit), route)
+            self.send_error(404)
 
     with ThreadingHTTPServer((host, port), Handler) as server:
         print(f"{name} listening on http://{host}:{port}", flush=True)

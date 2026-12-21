@@ -1,6 +1,7 @@
 """Run from the Eko repo in its existing Python environment."""
 
 import argparse
+import ast
 import atexit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
@@ -10,6 +11,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 from tempfile import TemporaryDirectory
 import threading
@@ -23,8 +25,8 @@ from scipy.io import savemat
 import eko
 import host
 from providers.chat import ChatCompletions, chat_message
-from website_server import DEFAULT_PORTS, LEADS, read_ecg, serve
-from toolbox.registry import Toolbox
+from website_server import DEFAULT_PORTS, LEADS, parse_file, read_ecg, read_ecg_reports, serve
+from toolbox.registry import TOOLS as REGISTRY_TOOLS, Toolbox
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -35,6 +37,18 @@ when something cannot be determined from the available data."""
 
 MAX_STEPS = 20
 AGENT_TOOLS = ("delineation", "classification")
+MARQUETTE_MAX_TOKENS = 8192
+MARQUETTE_FN_META = {
+    "check_rhythm_12sl": ("rhythm", "ge_rule", "Rhythm"),
+    "check_conduction_axis_12sl": ("conduction", "ge_rule", "Conduction & Axis"),
+    "check_hypertrophy_12sl": ("hypertrophy", "ge_rule", "Hypertrophy"),
+    "check_infarction_repol_12sl": ("infarction_repol", "ge_rule", "Infarction & Repol"),
+    "measure_12sl": ("measure", "inspect", "Measure 12SL"),
+    "lookup_12sl_rules": ("rules", "inspect", "Lookup 12SL Rules"),
+    "validate_12sl_statements": ("validate", "validate", "Validate Statements"),
+}
+_CUSTOM_PY_RE = re.compile(r"\b(?:loadmat|scipy|numpy|np\.|PIL|Image|plot\.png|welch|butter|find_peaks)\b")
+_STATEMENTS_RE = re.compile(r"<statements>(.*?)</statements>", re.DOTALL | re.IGNORECASE)
 
 
 def _to_rgb(image):
@@ -282,6 +296,138 @@ class _TrackedChat(ChatCompletions):
         return "".join(parts), used
 
 
+def _literal(node):
+    try:
+        return ast.literal_eval(node)
+    except Exception:
+        return None
+
+
+def _called_tools(code):
+    """Return concise list of Marquette 12SL tools invoked in a CodeAct step."""
+    calls, seen = [], set()
+    try:
+        nodes = sorted(
+            (n for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Call)),
+            key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0)),
+        )
+    except SyntaxError:
+        nodes = []
+        for fn, (stage, kind, label) in MARQUETTE_FN_META.items():
+            if re.search(rf"\b{fn}\s*\(", code):
+                calls.append({"stage": stage, "kind": kind, "label": label, "detail": ""})
+
+    for node in nodes:
+        fn = node.func.id if isinstance(node.func, ast.Name) else (
+            node.func.attr if isinstance(node.func, ast.Attribute) else None
+        )
+        if fn not in MARQUETTE_FN_META:
+            continue
+        stage, kind, label = MARQUETTE_FN_META[fn]
+        kwargs = {kw.arg: _literal(kw.value) for kw in node.keywords if kw.arg}
+        detail = ""
+        if fn == "measure_12sl":
+            leads = kwargs.get("leads") if "leads" in kwargs else (_literal(node.args[1]) if len(node.args) >= 2 else None)
+            detail = ", ".join(str(x) for x in leads) if isinstance(leads, (list, tuple)) else "all 12 leads"
+        elif fn == "lookup_12sl_rules":
+            detail = ", ".join(str(kwargs[k]) for k in ("section", "query", "rule_ids") if kwargs.get(k))
+        if (fn, detail) not in seen:
+            seen.add((fn, detail))
+            calls.append({"stage": stage, "kind": kind, "label": label, "detail": detail})
+
+    if _CUSTOM_PY_RE.search(code) or not calls:
+        calls.append({"stage": "custom", "kind": "inspect", "label": "Waveform analysis", "detail": ""})
+    return calls
+
+
+def _extract_raw_statements(text):
+    cleaned = text.rstrip().removesuffix(eko.DONE_MARKER).strip()
+    matches = _STATEMENTS_RE.findall(cleaned)
+    block = matches[-1] if matches else cleaned
+    return [line.strip() for line in block.splitlines() if line.strip()]
+
+
+def _build_marquette_toolbox(chat_toolbox):
+    """Build the codeact_rules_only_runet Toolbox reusing the loaded R-U-Net."""
+    from benchmarks.marquette_12sl.run import DEFAULT_MARQUETTE_TOOLS
+    from toolbox.neural_networks.delineation.tool import TOOL as delineation_tool
+
+    delin_state = next(state for tool, state in chat_toolbox._tools if tool is delineation_tool)
+    selected = [REGISTRY_TOOLS[name] for name in DEFAULT_MARQUETTE_TOOLS]
+    tb = Toolbox.__new__(Toolbox)
+    tb.delineator = tb.marquette_delineator = "runet"
+    tb.leads = chat_toolbox.leads
+    tb.measuring, tb.marquette_measuring = False, True
+    tb._tools = [*((tool, None) for tool in selected), (delineation_tool, delin_state)]
+    tb.prompt = "\n\n".join(tool.prompt_for(leads=tb.leads) for tool in selected)
+    tb.schemas = [tool.schema_for(leads=tb.leads) for tool in selected]
+    tb._dispatch = {tool.function: tool for tool in selected}
+    return tb, delin_state
+
+
+def _run_ge_baseline(record_path, delin_state, workspace, runtime):
+    """Run the 4 deterministic GE 12SL rule checkers + validator with R-U-Net."""
+    from toolbox.marquette_12sl import checks as mc, dsp as md
+    from toolbox.neural_networks.service import ModelServer as ToolModelServer
+
+    sock = runtime / "host_delineator.sock"
+    service = ToolModelServer(sock, delin_state, workspace, sandbox=False)
+    service.start()
+    prev = (os.environ.get(md.DELINEATOR_SOCKET_ENV), os.environ.get(md.MARQUETTE_DELINEATOR_ENV))
+    try:
+        os.environ[md.DELINEATOR_SOCKET_ENV] = str(sock)
+        os.environ[md.MARQUETTE_DELINEATOR_ENV] = "runet"
+        analysis = md.analyze_ecg_12sl(str(record_path))
+        rhythm = mc._eval_rhythm(analysis)
+        cond = mc._eval_conduction_axis(analysis, rhythm)
+        hyp = mc._eval_hypertrophy(analysis, cond)
+        inf = mc._eval_infarction_repol(analysis, rhythm, cond, hyp)
+        combined = [
+            *rhythm["candidate_statements"],
+            *cond["candidate_statements"],
+            *hyp["candidate_statements"],
+            *inf["candidate_statements"],
+        ]
+        val = mc.validate_12sl_statements(combined)
+        return {
+            "stages": [
+                {"id": "rhythm", "label": "Rhythm", "statements": list(rhythm["candidate_statements"])},
+                {"id": "conduction", "label": "Conduction & Axis", "statements": list(cond["candidate_statements"])},
+                {"id": "hypertrophy", "label": "Hypertrophy", "statements": list(hyp["candidate_statements"])},
+                {"id": "infarction_repol", "label": "Infarction & Repol", "statements": list(inf["candidate_statements"])},
+            ],
+            "statements": val["final_statements"] or [*combined, val["overall_classification"]],
+            "classification": val["overall_classification"],
+        }
+    finally:
+        for key, val in zip((md.DELINEATOR_SOCKET_ENV, md.MARQUETTE_DELINEATOR_ENV), prev):
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+        if hasattr(md, "_analyze_cached"):
+            md._analyze_cached.cache_clear()
+        service.close()
+        with suppress(OSError):
+            sock.unlink()
+
+
+def _clean_xml_statements(lines):
+    """Strip serial-comparison sections and non-diagnostic MUSE banners."""
+    from benchmarks.marquette_12sl.data import _SERIAL_SECTION_PREFIXES, _is_ignored
+
+    out = []
+    for line in lines:
+        cf = line.strip().casefold()
+        if not cf or cf == ".":
+            continue
+        if cf.startswith(_SERIAL_SECTION_PREFIXES):
+            break
+        if not _is_ignored(cf):
+            out.append(line.strip())
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.getenv("AGENT_HOST", "127.0.0.1"))
@@ -295,16 +441,19 @@ def main():
     parser.add_argument("--delineator-device")
     parser.set_defaults(tools=list(AGENT_TOOLS), classifier="w2v", delineator="runet")
     args = parser.parse_args()
-    if not args.classifier_checkpoint or not args.delineator_checkpoint:
-        parser.error("Provide --classifier-checkpoint (W2V) and --delineator-checkpoint (R-U-Net).")
+    if not args.delineator_checkpoint:
+        parser.error("Provide --delineator-checkpoint (R-U-Net).")
+    if not args.classifier_checkpoint:
+        args.tools = ["delineation"]
     if not shutil.which("bwrap"):
         parser.error("Eko's Python sandbox requires Bubblewrap (bwrap).")
 
     toolbox = Toolbox(args)
+    marquette_toolbox, delin_state = _build_marquette_toolbox(toolbox)
     endpoint = f"{args.sglang_url.rstrip('/')}/v1/chat/completions"
     api_key = os.environ.get("SGLANG_API_KEY")
     lock = threading.Lock()
-    state = {"session": None, "max_tokens": args.max_context_length}
+    state = {"session": None, "marquette_agent": None, "max_tokens": args.max_context_length}
     # Keep bwrap's parent thread alive across HTTP requests (Linux PR_SET_PDEATHSIG).
     spawner = ThreadPoolExecutor(max_workers=1)
 
@@ -329,6 +478,15 @@ def main():
                     session["agent"].interrupt()
         with lock:
             close_session()
+
+    def marquette_reset():
+        if agent := state["marquette_agent"]:
+            if agent.proc.poll() is None:
+                with suppress(OSError):
+                    agent.interrupt()
+
+    def marquette_info():
+        return {"ready": True, "config": "codeact_rules_only_runet", "max_tokens": max_tokens()}
 
     def start_session(seed, seed_files, *, prior_tokens=0):
         resources = ExitStack()
@@ -449,8 +607,124 @@ def main():
                 "tokens_per_sec": round(gen_toks / gen_time, 1) if gen_toks > 0 and gen_time > 0 else None,
             }
 
-    atexit.register(reset)
-    serve("agent", chat, port=args.port, host=args.host, info=info, reset=reset)
+    def marquette(body, emit=None):
+        if not isinstance(body, dict) or set(body) - {"file"}:
+            raise ValueError("Send a JSON object with a single ECG XML file.")
+        attachment = parse_file(body.get("file"))
+        if attachment is None or attachment[0] != "xml":
+            raise ValueError("Online Marquette mode only accepts 12-lead GE MUSE XML files.")
+        signal = read_ecg(attachment[1], 500, target_length=5000)
+        raw_sw, raw_gt = read_ecg_reports(attachment[1])
+        software_stmts = _clean_xml_statements(raw_sw)
+        ground_truth_stmts = _clean_xml_statements(raw_gt)
+
+        from benchmarks.marquette_12sl.data import parse_response as parse_marquette_response
+        from benchmarks.marquette_12sl.prompts import build_task_query
+        from benchmarks.marquette_12sl.run import IMAGE_PROMPT, instruction as marquette_instruction
+        from benchmarks.plot import ecg_png
+
+        with lock, ExitStack() as resources:
+            directory = Path(resources.enter_context(TemporaryDirectory(prefix="eko-12sl-", dir="/tmp")))
+            workspace, runtime = directory / "workspace", directory / "runtime"
+            workspace.mkdir()
+            runtime.mkdir()
+            record_path = workspace / "record.mat"
+            savemat(record_path, {
+                "feats": signal,
+                "curr_sample_rate": 500,
+                "measurement_lead": "II",
+            })
+            opening_image = eko.Image("image/png", ecg_png(signal))
+
+            if emit:
+                emit({"type": "status", "text": "Running R-U-Net + GE 12SL rules…"})
+            ge_baseline = _run_ge_baseline(record_path, delin_state, workspace, runtime)
+            if emit:
+                emit({"type": "ge_baseline", **ge_baseline})
+
+            tool_env = marquette_toolbox.start(resources, workspace, runtime, sandbox=True)
+            stats = {"tokens": 0, "context_tokens": 0, "gen_tokens": 0, "gen_time": 0.0}
+            emit_ref = [emit]
+
+            def new_conversation():
+                return _TrackedChat(endpoint, args.model, api_key, MARQUETTE_MAX_TOKENS, stats, emit_ref=emit_ref)
+
+            server = host.ModelServer(runtime / "model.sock", new_conversation)
+            server.start()
+            resources.callback(server.close)
+            command = host.agent_command(
+                workspace, runtime, sandbox=True, feral=False, name=eko.NAME,
+                max_steps=MAX_STEPS, tool_env=tool_env,
+            )
+            agent = spawner.submit(host.AgentProcess, command, env={}).result()
+            state["marquette_agent"] = agent
+
+            def stop_agent():
+                state["marquette_agent"] = None
+                try:
+                    agent.stop()
+                except OSError:
+                    for stream in (agent.proc.stdin, agent.proc.stdout, agent.proc.stderr):
+                        if stream is not None and not stream.closed:
+                            with suppress(OSError):
+                                stream.close()
+
+            resources.callback(stop_agent)
+            events = queue.Queue()
+            step_num = 0
+
+            def observe(event):
+                nonlocal step_num
+                if emit:
+                    if event.type == "delta":
+                        emit({"type": "delta", "text": str(event.value)})
+                    elif event.type == "state" and event.value in ("thinking", "running Python"):
+                        emit({"type": "status", "text": "Running Python…" if event.value == "running Python" else "Thinking…"})
+                    elif event.type == "response" and event.value[1] is not None:
+                        step_num += 1
+                        emit({"type": "step", "step": step_num, "status": "running", "tools": _called_tools(event.value[1])})
+                    elif event.type == "result":
+                        emit({"type": "step", "step": step_num, "status": "error" if event.value.returncode else "done"})
+                        emit({"type": "result", "output": event.value.output, "returncode": event.value.returncode})
+                events.put(event)
+
+            agent.observer = observe
+            agent.wait_ready()
+            prompt = f"{marquette_instruction(marquette_toolbox, build_task_query(), paradigm='codeact')}\n\n{IMAGE_PROMPT}"
+            reply = _answer(agent, events, prompt, images=(opening_image,), timeout=300)
+
+            parsed = parse_marquette_response(reply)
+            gen_toks, gen_time = stats["gen_tokens"], stats["gen_time"]
+            return {
+                "statements": parsed["lines"] or _extract_raw_statements(reply),
+                "ge_baseline": ge_baseline,
+                "software_statements": software_stmts,
+                "ground_truth_statements": ground_truth_stmts,
+                "tokens": stats["tokens"],
+                "max_tokens": max_tokens(),
+                "tokens_per_sec": round(gen_toks / gen_time, 1) if gen_toks > 0 and gen_time > 0 else None,
+            }
+
+    def shutdown():
+        marquette_reset()
+        reset()
+
+    atexit.register(shutdown)
+    serve(
+        "agent",
+        chat,
+        port=args.port,
+        host=args.host,
+        info=info,
+        reset=reset,
+        extra={
+            "marquette": {
+                "post": marquette,
+                "info": marquette_info,
+                "reset": marquette_reset,
+            }
+        },
+    )
 
 
 if __name__ == "__main__":

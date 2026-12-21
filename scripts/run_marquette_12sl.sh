@@ -4,7 +4,7 @@ source scripts/common.sh
 
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 CONFIG="${CONFIG:-benchmarks/marquette_12sl/experiments/codeact_rules_only.json}"
-SGLANG_URL="${SGLANG_URL:-http://127.0.0.1:30001}"
+SGLANG_URL="${SGLANG_URL:-http://127.0.0.1:30003}"
 MODEL="${MODEL:-Qwen/Qwen3.8-27B}"
 
 score_args=(--config "$CONFIG")

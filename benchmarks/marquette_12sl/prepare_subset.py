@@ -13,7 +13,7 @@ import re
 
 from tqdm import tqdm
 
-from .data import (
+from data import (
     DEFAULT_INDEX_DIR,
     SOFTWARE_KEYS,
     default_index,

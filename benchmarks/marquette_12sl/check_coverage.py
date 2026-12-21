@@ -32,6 +32,7 @@ CHUNK_SIZE = 256
 DEFAULT_WORKERS = min(32, os.cpu_count() or 4)
 
 PUNCT_SPLIT_RE = re.compile(r"([,()])")
+HYPHEN_SPACE_RE = re.compile(r"(?<=\w)-\s+(?=\w)")
 TRIE_END = ""
 
 SERIAL_CODES: frozenset[int] = frozenset(
@@ -40,16 +41,23 @@ SERIAL_CODES: frozenset[int] = frozenset(
     if stmt["category"] == "Serial Comparison" or stmt["hookup_advisor"]
 )
 
-# Runtime-parameterized MUSE serial lines (e.g., dates or unconfirmed flags).
-DYNAMIC_SERIAL_PREFIXES: tuple[tuple[str, ...], ...] = (
-    ("when", "compared", "with", "ecg", "of"),
-    ("manual", "comparison", "required"),
+# Runtime-parameterized MUSE serial lines (dates, rate deltas, unconfirmed/previous-ECG notices).
+DYNAMIC_SERIAL_PREFIXES: tuple[str, ...] = (
+    "when compared with ecg of",
+    "previous ecg",
+    "vent. rate has increased",
+    "vent. rate has decreased",
 )
 
 
+def _is_dynamic_serial(text_cf: str) -> bool:
+    return text_cf.startswith(DYNAMIC_SERIAL_PREFIXES) or "manual comparison required" in text_cf
+
+
 def normalize(text: str) -> tuple[str, ...]:
-    """Casefold and separate comma/paren tokens to normalize MUSE space-joins."""
-    return tuple(PUNCT_SPLIT_RE.sub(r" \1 ", text.casefold()).split())
+    """Casefold, fix stray spaces after hyphens (e.g. 'pre- excitation'), and isolate comma/parens."""
+    cleaned = HYPHEN_SPACE_RE.sub("-", text.casefold())
+    return tuple(PUNCT_SPLIT_RE.sub(r" \1 ", cleaned).split())
 
 
 def _build_trie(codes: list[int]) -> dict[str, Any]:
@@ -149,14 +157,15 @@ def _parse_lexemes(lexemes: tuple[str, ...]) -> tuple[str, tuple[int, ...], bool
 
 def classify(raw: str) -> tuple[str, tuple[int, ...], bool]:
     """Return (bucket, codes, is_exact) where bucket is 12sl/manual/serial/unparsed."""
-    lexemes = normalize(raw)
+    text_cf = raw.strip().casefold()
+    if not text_cf:
+        return "unparsed", (), False
+    if _is_dynamic_serial(text_cf):
+        return "serial", (), False
+
+    lexemes = normalize(text_cf)
     if not lexemes:
         return "unparsed", (), False
-
-    for prefix in DYNAMIC_SERIAL_PREFIXES:
-        if lexemes[: len(prefix)] == prefix:
-            return "serial", (), False
-
     return _parse_lexemes(lexemes)
 
 
@@ -178,9 +187,9 @@ def extract_statements(value: object) -> list[str]:
         return []
     if isinstance(value, str):
         s = value.strip()
-        return [s] if s else []
+        return [s] if s and s != "." else []
     if isinstance(value, (list, tuple, set, np.ndarray)):
-        return [s for item in value if isinstance(item, str) and (s := item.strip())]
+        return [s for item in value if isinstance(item, str) and (s := item.strip()) and s != "."]
     return []
 
 
@@ -317,6 +326,7 @@ def summarize_counts(raw: Counter[str]) -> dict[str, Any]:
 
     occ = Counter()
     uniq = Counter()
+    manual = Counter()
     unparsed = Counter()
     exact_12sl = 0
     exact_codes: set[int] = set()
@@ -326,7 +336,9 @@ def summarize_counts(raw: Counter[str]) -> dict[str, Any]:
         bucket, codes, is_exact = classify(stmt)
         occ[bucket] += count
         uniq[bucket] += 1
-        if bucket == "unparsed":
+        if bucket == "manual":
+            manual[stmt] += count
+        elif bucket == "unparsed":
             unparsed[stmt] += count
         if codes:
             parsed_codes.update(codes)
@@ -343,6 +355,7 @@ def summarize_counts(raw: Counter[str]) -> dict[str, Any]:
         "exact_12sl": exact_12sl,
         "exact_codes": exact_codes,
         "parsed_codes": parsed_codes,
+        "manual": manual,
         "unparsed": unparsed,
     }
 
@@ -395,12 +408,18 @@ def print_field_report(field: str, key_desc: str, rows: list[ScanResult], top_n:
 
     for r, s in zip(rows[:-1], stats[:-1]):
         unp = s["unparsed"]
-        if not unp:
-            continue
-        top = nsmallest(top_n, unp, key=lambda stmt: (-unp[stmt], stmt))
-        print(f"\nTop {len(top)} Unparsed [{r.name} / {field}]")
-        for stmt in top:
-            print(f"  {unp[stmt]:>10,}  {stmt}")
+        if unp:
+            top = nsmallest(top_n, unp, key=lambda stmt: (-unp[stmt], stmt))
+            print(f"\nTop {len(top)} Unparsed [{r.name} / {field}]")
+            for stmt in top:
+                print(f"  {unp[stmt]:>10,}  {stmt}")
+
+        man = s["manual"]
+        if man:
+            top_m = nsmallest(min(top_n, 10), man, key=lambda stmt: (-man[stmt], stmt))
+            print(f"\nTop {len(top_m)} Non-12SL Manual [{r.name} / {field}]")
+            for stmt in top_m:
+                print(f"  {man[stmt]:>10,}  {stmt}")
 
 
 def print_pair_report(rows: list[ScanResult]) -> None:

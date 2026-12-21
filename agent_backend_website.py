@@ -221,8 +221,8 @@ class _TrackedChat(ChatCompletions):
             "model": self.model,
             "messages": [{"role": "system", "content": system}, *map(chat_message, messages)],
             "max_tokens": self.max_tokens,
-            "temperature": 0.0,
-            "top_p": 1.0,
+            "temperature": 0.6,
+            "top_p": 0.95,
             "stream": True,
             "stream_options": {"include_usage": True},
         }

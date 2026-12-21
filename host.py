@@ -507,8 +507,8 @@ def main() -> None:
                         choices=("sglang", "openrouter", "huggingface"))
     parser.add_argument("--model", required=True,
                         help="model ID or local Hugging Face directory")
-    parser.add_argument("--max-tokens", type=int, default=4096,
-                        help="output token limit (default: 4096)")
+    parser.add_argument("--max-tokens", type=int, default=8192,
+                        help="output token limit (default: 8192)")
     parser.add_argument("--sglang-url",
                         help="SGLang server root URL (default: SGLANG_URL or "
                              "http://127.0.0.1:30002)")

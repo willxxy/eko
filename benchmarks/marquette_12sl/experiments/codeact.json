@@ -1,0 +1,17 @@
+{
+  "dataset": "agh",
+  "split": "both",
+  "leads": ["all"],
+  "run": {
+    "paradigm": "codeact",
+    "tools": ["measurement", "classification", "rules_12sl"],
+    "delineator": "runet",
+    "classifier": "w2v",
+    "ecg_image": true,
+    "output": "benchmark-results/marquette-12sl/codeact/responses.jsonl"
+  },
+  "score": {
+    "responses": "benchmark-results/marquette-12sl/codeact/responses.jsonl",
+    "output": "benchmark-results/marquette-12sl/codeact/scores.jsonl"
+  }
+}

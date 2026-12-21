@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from .leads import select_leads
+from .marquette_12sl.tool import TOOL as rules_12sl
 from .measurements.tool import (
     BENCHMARK_MEASUREMENT, DELINEATORS, DELINEATOR_ENV, Measurement, measurement_tool,
 )
@@ -17,6 +18,7 @@ TOOLS = {
     "measurement": BENCHMARK_MEASUREMENT,
     "classification": classification,
     "delineation": delineation,
+    "rules_12sl": rules_12sl,
     "heart_rate": measurement_tool("heart_rate", "heart rate (bpm)"),
     "pr_interval": measurement_tool("pr_interval", "PR interval (ms)"),
     "qrs_duration": measurement_tool("qrs_duration", "QRS duration (ms)"),

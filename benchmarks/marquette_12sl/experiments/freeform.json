@@ -1,0 +1,15 @@
+{
+  "dataset": "agh",
+  "split": "both",
+  "leads": ["all"],
+  "run": {
+    "paradigm": "freeform",
+    "tools": [],
+    "ecg_image": true,
+    "output": "benchmark-results/marquette-12sl/freeform/responses.jsonl"
+  },
+  "score": {
+    "responses": "benchmark-results/marquette-12sl/freeform/responses.jsonl",
+    "output": "benchmark-results/marquette-12sl/freeform/scores.jsonl"
+  }
+}

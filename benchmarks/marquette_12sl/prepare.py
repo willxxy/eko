@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 import argparse
-import glob
-import os
-import sys
-import time
 from collections import Counter
 from functools import partial
+import glob
 from multiprocessing import Pool
+import os
 from pathlib import Path
+import sys
+import time
 
 import numpy as np
 from tqdm import tqdm
 
 if __package__:
-    from .data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_codes, parse_report
+    from .data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_statements, parse_report, statement_sequence
 else:
-    from data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_codes, parse_report
+    from data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_statements, parse_report, statement_sequence
 
 
 DEFAULT_AGH_GLOB = "/batch_data/agh/preprocessed_250_10/*/*.npy"
@@ -51,19 +51,25 @@ def scan_chunk(
             continue
 
         stats["files"] += 1
-        sw_codes, sw_ooo = parse_report(record.get(software_key))
-        ph_codes, ph_ooo = parse_report(record.get(PHYSICIAN_KEY))
+        file_path = record.get("file_path")
+        if not file_path or not isinstance(file_path, str):
+            stats["missing_file_path"] += 1
+            continue
+
+        sw_parsed, sw_ooo = parse_report(record.get(software_key))
+        ph_parsed, ph_ooo = parse_report(record.get(PHYSICIAN_KEY))
         stats["out_of_order"] += int(sw_ooo or ph_ooo)
 
-        sw_ok = int(sw_codes is not None)
-        ph_ok = int(ph_codes is not None)
+        sw_ok = int(sw_parsed is not None)
+        ph_ok = int(ph_parsed is not None)
         if not (sw_ok or ph_ok):
             continue
 
         unedited = int(
-            sw_codes is not None
-            and ph_codes is not None
-            and flatten_codes(sw_codes) == flatten_codes(ph_codes)
+            sw_parsed is not None
+            and ph_parsed is not None
+            and statement_sequence(flatten_statements(sw_parsed))
+            == statement_sequence(flatten_statements(ph_parsed))
         )
         rows.append((path, sw_ok, ph_ok, unedited))
 

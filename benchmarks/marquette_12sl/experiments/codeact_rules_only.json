@@ -1,0 +1,15 @@
+{
+  "dataset": "agh",
+  "split": "both",
+  "leads": ["all"],
+  "run": {
+    "paradigm": "codeact",
+    "tools": ["rules_12sl"],
+    "ecg_image": true,
+    "output": "benchmark-results/marquette-12sl/codeact-rules-only/responses.jsonl"
+  },
+  "score": {
+    "responses": "benchmark-results/marquette-12sl/codeact-rules-only/responses.jsonl",
+    "output": "benchmark-results/marquette-12sl/codeact-rules-only/scores.jsonl"
+  }
+}

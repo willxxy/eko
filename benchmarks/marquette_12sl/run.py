@@ -53,9 +53,10 @@ ECG: record.mat with all 12 leads. The file contains waveforms, not findings.
 
 User: {query}"""
 CODEACT_GUIDANCE = (
-    "Run the available domain checks together in one Python block first (call measure_12sl on specific leads "
-    "only if needed), check any clear conflict against the waveform/image, validate your final list, and finish. "
-    "Use lookup_12sl_rules for exact criteria or wording; do not inspect toolbox source files."
+    "Run the available domain checks together in one Python block first. Verify only clear conflicts or "
+    "borderline metrics against the waveform/image (call measure_12sl on specific leads or lookup_12sl_rules "
+    "only when needed), validate findings with validate_12sl_statements to get final_statements, and finish. "
+    "Do not inspect toolbox source files."
 )
 FREEFORM_GUIDANCE = (
     "Write and run Python code to analyze record.mat and consult marquette_12sl_rules.py "

@@ -210,7 +210,7 @@ print(check_infarction_repol_12sl('record.mat'))
 
 MARQUETTE_VALIDATE = MarquetteValidateTool(
     files=_CORE_FILES,
-    prompt="""Validate 12SL wording, order, suppressions, and overall classification:
+    prompt="""Validate findings (wording, order, suppressions); returns overall_classification and final_statements:
 ```python-run
 from toolbox.marquette_12sl import validate_12sl_statements
 print(validate_12sl_statements(['Normal sinus rhythm']))

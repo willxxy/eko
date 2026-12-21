@@ -1,0 +1,3 @@
+python benchmarks/marquette_12sl/prepare_subset.py --statement "Atrial Fibrillation"
+bash scripts/eval_marquette_rules.sh --dataset agh --index benchmarks/marquette_12sl/index/agh_atrial_fibrillation.tsv --statement 'Atrial Fibrillation'
+bash scripts/run_marquette_12sl.sh --dataset agh --index benchmarks/marquette_12sl/index/agh_atrial_fibrillation.tsv --output benchmark-results/marquette-12sl/agh_atrial_fibrillation/responses.jsonl

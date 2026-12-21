@@ -53,10 +53,23 @@ ECG: record.mat with all 12 leads. The file contains waveforms, not findings.
 
 User: {query}"""
 CODEACT_GUIDANCE = (
-    "Run the available domain checks together in one Python block first. Verify only clear conflicts or "
-    "borderline metrics against the waveform/image (call measure_12sl on specific leads or lookup_12sl_rules "
-    "only when needed), validate findings with validate_12sl_statements to get final_statements, and finish. "
-    "Do not inspect toolbox source files."
+    "Follow this bounded workflow:\n"
+    "1. Initial pass (1 Python block): Run all available domain checks together AND call "
+    "validate_12sl_statements on their combined candidate_statements in the same block.\n"
+    "2. Fast path vs. targeted verification: Treat the checker outputs as your baseline. "
+    "If they are internally consistent, valid=True, and match the plotted 12-lead ECG, do NOT run "
+    "further tools — output the final statements immediately. Only inspect further if a candidate "
+    "statement clearly contradicts the waveform/image (e.g., missed P waves, artifact, obvious "
+    "ectopy/ST mismatch) or validation flags a conflict.\n"
+    "3. Batched verification (only if needed): Check ALL suspected discrepancies together in at most "
+    "1 inspection block (measure_12sl on only the affected leads, lookup_12sl_rules only if "
+    "wording/suppression is uncertain), then call validate_12sl_statements once on your revised list "
+    "and finish (if you already know the revised list without further inspection, validate it directly "
+    "and finish).\n"
+    "4. Decision discipline: Keep reasoning telegraphic (domain -> verdict + key metric). "
+    "Do not second-guess minor threshold margins when the waveform agrees, and never re-evaluate a "
+    "domain once decided. Before any follow-up `python-run` block, write 1-3 short lines summarizing "
+    "settled findings and the exact open question(s). Do not inspect toolbox source files."
 )
 FREEFORM_GUIDANCE = (
     "Write and run Python code to analyze record.mat and consult marquette_12sl_rules.py "

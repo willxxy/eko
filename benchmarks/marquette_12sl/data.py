@@ -16,10 +16,9 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from .marquette_12sl_rules import (
+from toolbox.marquette_12sl.rules import (
     CLASSIFICATION_STATEMENTS,
     CONNECTOR_TOKENS,
-    PUNCTUATION_TOKENS,
     STATEMENTS,
 )
 
@@ -123,6 +122,38 @@ _HOOKUP_EXACT: frozenset[str] = frozenset(
 
 _ALL_TOKENS: tuple[str, ...] = (*STATEMENTS, *sorted(CONNECTOR_TOKENS))
 
+_PREFIX_TOKENS: frozenset[str] = frozenset(
+    {
+        "Accelerated",
+        "Possible",
+        "Cannot rule out",
+        "ST &",
+        "with occasional",
+        "with frequent",
+        "and consecutive",
+    }
+)
+_SUFFIX_TOKENS: frozenset[str] = frozenset(
+    {
+        ", possibly acute",
+        ", age undetermined",
+        "(masked by fascicular block?)",
+        ", plus right ventricular hypertrophy",
+        "with QRS widening",
+        "with repolarization abnormality",
+        "with QRS widening and repolarization abnormality",
+        "in a pattern of bigeminy",
+    }
+)
+_LVH_CRITERIA_TOKENS: frozenset[str] = frozenset(
+    {
+        "R in aVL",
+        "Sokolow-Lyon",
+        "Cornell Product",
+        "Romhilt-Estes",
+    }
+)
+
 
 def normalize(text: str) -> tuple[str, ...]:
     """Casefold, fix stray spaces after hyphens (e.g. 'pre- excitation'), and isolate commas/parens."""
@@ -207,14 +238,42 @@ def flatten_statements(parsed: Sequence[Sequence[str]]) -> tuple[str, ...]:
     return tuple(token for line in parsed for token in line)
 
 
-def statement_sequence(tokens: Sequence[str]) -> tuple[str, ...]:
-    """Canonical ordered statement sequence (drops punctuation glue)."""
-    return tuple(token for token in tokens if token not in PUNCTUATION_TOKENS)
+def group_statements(tokens: Sequence[str]) -> tuple[str, ...]:
+    """Regroup flattened 12SL tokens into complete statement strings in order."""
+    units: list[list[str]] = []
+    lvh_criteria: list[list[str]] = []
+    prefixes: list[str] = []
+
+    for token in tokens:
+        if token in CONNECTOR_TOKENS:
+            continue
+        if token in _PREFIX_TOKENS:
+            prefixes.append(token)
+        elif token in _LVH_CRITERIA_TOKENS and units:
+            lvh_criteria[-1].append(token)
+        elif token in _SUFFIX_TOKENS and units:
+            units[-1].append(token)
+        else:
+            units.append([*prefixes, token])
+            lvh_criteria.append([])
+            prefixes.clear()
+
+    if prefixes:
+        units.append(prefixes)
+        lvh_criteria.append([])
+
+    grouped: list[str] = []
+    for parts, crits in zip(units, lvh_criteria):
+        text = format_line(parts)
+        if crits:
+            text = f"{text} ({', '.join(sorted(set(crits)))})"
+        grouped.append(text)
+    return tuple(grouped)
 
 
 def statement_set(tokens: Sequence[str]) -> frozenset[str]:
-    """Canonical unordered statement set (drops grammatical connectors and punctuation)."""
-    return frozenset(token for token in tokens if token not in CONNECTOR_TOKENS)
+    """Canonical unordered set of regrouped 12SL statements."""
+    return frozenset(group_statements(tokens))
 
 
 def extract_statements(value: object) -> list[str]:
@@ -275,11 +334,11 @@ def parse_report(value: object) -> tuple[tuple[tuple[str, ...], ...] | None, boo
 def parse_statement_list(lines: Sequence[str]) -> dict[str, Any]:
     """Parse stored canonical statement lines into ordered and unordered representations."""
     parsed = tuple(tokens for line in lines if (tokens := parse_12sl(line)) is not None)
-    flat = flatten_statements(parsed)
+    ordered = group_statements(flatten_statements(parsed))
     return {
         "lines": [format_line(line) for line in parsed],
-        "ordered": statement_sequence(flat),
-        "items": statement_set(flat),
+        "ordered": ordered,
+        "items": frozenset(ordered),
     }
 
 
@@ -311,13 +370,14 @@ def parse_response(text: str) -> dict[str, Any]:
         else:
             parsed.append(tokens)
 
-    flat = flatten_statements(parsed)
+    ordered = group_statements(flatten_statements(parsed))
+    items = frozenset(ordered)
     return {
         "lines": [format_line(line) for line in parsed],
-        "ordered": statement_sequence(flat),
-        "items": statement_set(flat),
+        "ordered": ordered,
+        "items": items,
         "unparsed_lines": unparsed,
-        "valid": bool(parsed) and not unparsed,
+        "valid": bool(items) and not unparsed,
     }
 
 
@@ -366,12 +426,6 @@ def iter_rows(path: str | Path, *, missing_ok: bool = False):
         for line in stream:
             if line.strip():
                 yield json.loads(line)
-
-
-def response_text(text: str) -> str:
-    from eko import response_body
-
-    return response_body(text).strip()
 
 
 def load_cases(
@@ -537,13 +591,11 @@ def prepare_ecg(
     destination: str | Path,
     *,
     npy_path: str | Path,
-    leads=None,
 ) -> np.ndarray:
     """Load the original raw waveform, standardize to 500 Hz mV, and stage record.mat."""
     from scipy.io import savemat
-    from toolbox.leads import keep_leads, measurement_lead, select_leads
+    from toolbox.leads import DEFAULT_MEASUREMENT_LEAD
 
-    selected = select_leads(leads)
     if dataset == "agh":
         ecg, orig_sf = load_agh_waveform(file_path)
     elif dataset == "heedb":
@@ -556,14 +608,13 @@ def prepare_ecg(
     signal = np.ascontiguousarray(ecg[:, start : start + TARGET_SAMPLES], dtype=np.float32)
     if signal.shape[1] != TARGET_SAMPLES:
         raise ValueError(f"{file_path}: expected {TARGET_SAMPLES} samples at 500 Hz, got {signal.shape[1]}")
-    signal = keep_leads(signal, selected)
 
     savemat(
         destination,
         {
             "feats": signal,
             "curr_sample_rate": int(TARGET_SAMPLE_RATE),
-            "measurement_lead": measurement_lead(selected),
+            "measurement_lead": DEFAULT_MEASUREMENT_LEAD,
         },
     )
     return signal

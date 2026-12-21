@@ -20,7 +20,7 @@ from rich.progress import track
 
 from .config import parse_args, save_settings
 from .data import append, iter_rows, load_cases, prepare_ecg, response_text
-from .plot import ecg_png
+from ..plot import ecg_png
 
 console = Console(highlight=False)
 PARADIGMS = ("codeact", "native", "freeform")

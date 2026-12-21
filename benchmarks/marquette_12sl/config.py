@@ -4,8 +4,6 @@ import argparse
 import json
 from pathlib import Path
 
-from toolbox.leads import add_lead_argument, select_leads
-
 from .data import SOFTWARE_KEYS, VALID_SPLITS, default_index
 
 DEFAULT_DATASET = "agh"
@@ -51,7 +49,6 @@ def parse_args(parser, section):
     parser.add_argument("--split", choices=VALID_SPLITS, default=DEFAULT_SPLIT)
     parser.add_argument("--max-samples", type=int)
     parser.add_argument("--seed", type=int, help="Optional shuffle seed applied before --max-samples")
-    add_lead_argument(parser)
 
     _apply_config(parser, section, include_top_level=True)
     args = parser.parse_args()
@@ -59,7 +56,6 @@ def parse_args(parser, section):
         parser.error("--max-samples must be positive")
     if args.index is None:
         args.index = default_index(args.dataset)
-    args.leads = select_leads(args.leads)
     return args
 
 

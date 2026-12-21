@@ -4,29 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from functools import lru_cache
-import importlib.util
-from pathlib import Path
 from typing import Any
 
+from . import rules as _rules
+
 MAX_RULES_RETURNED = 25
-
-
-@lru_cache(maxsize=1)
-def _load_rules_module():
-    """Load staged rules inside the sandbox or fall back to the benchmark module."""
-    staged = Path(__file__).with_name("_rules_data.py")
-    if staged.is_file():
-        spec = importlib.util.spec_from_file_location("toolbox.marquette_12sl._rules_data", staged)
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f"Could not load staged 12SL rules from {staged}")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    from benchmarks.marquette_12sl import marquette_12sl_rules
-
-    return marquette_12sl_rules
 
 
 def _base_section(section: str) -> str:
@@ -56,18 +38,18 @@ def _format_rule(rule: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _format_measurements(data) -> str:
+def _format_measurements() -> str:
     lines = ["## Units"]
-    lines.extend(f"- {k}: {v}" for k, v in data.UNITS.items())
+    lines.extend(f"- {k}: {v}" for k, v in _rules.UNITS.items())
     lines.append("\n## Measurements")
-    lines.extend(f"- {k}: {v}" for k, v in data.MEASUREMENTS.items())
+    lines.extend(f"- {k}: {v}" for k, v in _rules.MEASUREMENTS.items())
     return "\n".join(lines)
 
 
 def lookup_12sl_rules(
     *,
     section: str | None = None,
-    rule_ids: Iterable[str] | None = None,
+    rule_ids: str | Iterable[str] | None = None,
     query: str | None = None,
     include_measurements: bool = False,
 ) -> str:
@@ -77,9 +59,10 @@ def lookup_12sl_rules(
     sections and rule IDs. Multiple filter arguments narrow results (AND). Helper/gate
     sub-tests from the same base section are attached automatically.
     """
-    data = _load_rules_module()
-    rules = data.RULES
+    rules = _rules.RULES
 
+    if isinstance(rule_ids, str):
+        rule_ids = (rule_ids,)
     id_set = {rid.strip().casefold() for rid in rule_ids if rid.strip()} if rule_ids is not None else None
     section_needle = section.strip().casefold() if section else None
     query_needle = query.strip().casefold() if query else None
@@ -89,7 +72,7 @@ def lookup_12sl_rules(
         by_section: dict[str, list[str]] = defaultdict(list)
         for rule in rules:
             by_section[rule["section"]].append(rule["id"])
-        lines = [_format_measurements(data), f"\n## Sections ({len(rules)} rules)"]
+        lines = [_format_measurements(), f"\n## Sections ({len(rules)} rules)"]
         for sec, rids in by_section.items():
             lines.append(f"- {sec}: {', '.join(rids)}")
         return "\n".join(lines)
@@ -120,5 +103,5 @@ def lookup_12sl_rules(
         remaining = [rule["id"] for rule in expanded[MAX_RULES_RETURNED:]]
         lines.append(f"({len(remaining)} more omitted; fetch with rule_ids={remaining!r})")
     if include_measurements:
-        lines.append("\n" + _format_measurements(data))
+        lines.append("\n" + _format_measurements())
     return "\n\n".join(lines)

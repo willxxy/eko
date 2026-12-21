@@ -3,8 +3,8 @@
 Reports side-by-side edit rates for agent_vs_physician, software_vs_physician, and
 agent_vs_software using two views:
   - Order-independent (EHJ-DH style): retained/added/deleted statement sets,
-    unchanged/added_only/deleted_only/both change types, report edit rate, and
-    per-statement edit rate, retention rate (PPV), sensitivity, specificity, and NPV
+    unchanged/added_only/deleted_only/both/unparseable change types, report edit rate,
+    and per-statement edit rate, retention rate (PPV), sensitivity, specificity, and NPV
     with 95% Wilson confidence intervals.
   - Order-dependent: exact ordered statement sequence edit rate.
 """
@@ -16,13 +16,13 @@ import math
 from pathlib import Path
 
 from rich.console import Console
+from toolbox.marquette_12sl.rules import CLASSIFICATION_STATEMENTS
 
-from .config import parse_args, save_settings
+from .config import parse_args
 from .data import append, iter_rows, parse_response, parse_statement_list
-from .marquette_12sl_rules import CLASSIFICATION_STATEMENTS
 
 console = Console(highlight=False)
-CHANGES = ("unchanged", "added_only", "deleted_only", "both")
+CHANGES = ("unchanged", "added_only", "deleted_only", "both", "unparseable")
 Z_95 = 1.959963984540054
 
 
@@ -45,30 +45,38 @@ def wilson_ci(k: int, n: int, *, z: float = Z_95) -> dict:
 
 
 def _compare(pred: dict, ref: dict, *, valid: bool) -> dict:
-    pred_set = pred["items"] if valid else frozenset()
     ref_set = ref["items"]
+    ref_cls = ref_set & CLASSIFICATION_STATEMENTS
+
+    if not valid:
+        return {
+            "change": "unparseable",
+            "edited": 1,
+            "ordered_exact_match": 0,
+            "ordered_edited": 1,
+            "classification_match": 0 if ref_cls else None,
+            "retained": [],
+            "added": [],
+            "deleted": [],
+        }
+
+    pred_set = pred["items"]
     retained = sorted(pred_set & ref_set)
     added = sorted(ref_set - pred_set)
     deleted = sorted(pred_set - ref_set)
 
-    if valid and not added and not deleted:
+    if not added and not deleted:
         change = "unchanged"
     elif added and deleted:
         change = "both"
     elif added:
         change = "added_only"
-    elif deleted:
-        change = "deleted_only"
     else:
-        change = "both"
+        change = "deleted_only"
 
-    pred_seq = pred["ordered"] if valid else ()
-    ref_seq = ref["ordered"]
-    ordered_exact = int(valid and pred_seq == ref_seq)
-
-    ref_cls = ref_set & CLASSIFICATION_STATEMENTS
+    ordered_exact = int(pred["ordered"] == ref["ordered"])
     pred_cls = pred_set & CLASSIFICATION_STATEMENTS
-    cls_match = int(valid and pred_cls == ref_cls) if ref_cls else None
+    cls_match = int(pred_cls == ref_cls) if ref_cls else None
 
     return {
         "change": change,
@@ -96,11 +104,10 @@ def score_row(response: dict) -> dict:
         "physician_statements": ph["lines"] if ph else None,
     }
 
-    turns = response.get("turns") if response.get("status") == "ok" else []
-    if not turns or turns[0].get("status") != "ok":
+    if response.get("status") != "ok" or not response.get("response"):
         return {**base, "status": "missing_response"}
 
-    pred = parse_response(turns[0]["response"])
+    pred = parse_response(response["response"])
     valid = pred["valid"]
     result = {
         **base,
@@ -138,8 +145,10 @@ def summarize_pair(rows: list[dict], pair_key: str) -> dict:
     ordered_edited = sum(c["ordered_edited"] for c in comparisons)
     cls_scores = [c["classification_match"] for c in comparisons if c["classification_match"] is not None]
 
+    valid_comparisons = [c for c in comparisons if c["change"] != "unparseable"]
+    n_valid = len(valid_comparisons)
     stmt_counts: dict[str, Counter[str]] = {}
-    for c in comparisons:
+    for c in valid_comparisons:
         for key in ("retained", "added", "deleted"):
             for stmt in c[key]:
                 stmt_counts.setdefault(stmt, Counter())[key] += 1
@@ -152,7 +161,7 @@ def summarize_pair(rows: list[dict], pair_key: str) -> dict:
         ret, add, dele = counts["retained"], counts["added"], counts["deleted"]
         mentioned = ret + add + dele
         stmt_edited = add + dele
-        absent = n - mentioned
+        absent = n_valid - mentioned
         per_statement[stmt] = {
             "retained": ret,
             "added": add,
@@ -234,8 +243,7 @@ def main() -> None:
 
     rows = [score_row(response) for response in latest.values()]
 
-    settings = {"responses": str(args.responses)}
-    save_settings(args.output, settings)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w") as stream:
         for row in rows:
             append(stream, row)
@@ -246,7 +254,7 @@ def main() -> None:
         if any(row.get("software_group") == group for row in rows)
     }
     report = {
-        **settings,
+        "responses": str(args.responses),
         "overall": summarize_group(rows),
         "by_software_change": by_software_change,
     }

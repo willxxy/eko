@@ -16,9 +16,9 @@ import numpy as np
 from tqdm import tqdm
 
 if __package__:
-    from .data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_statements, parse_report, statement_sequence
+    from .data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_statements, parse_report, statement_set
 else:
-    from data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_statements, parse_report, statement_sequence
+    from data import PHYSICIAN_KEY, SOFTWARE_KEYS, flatten_statements, parse_report, statement_set
 
 
 DEFAULT_AGH_GLOB = "/batch_data/agh/preprocessed_250_10/*/*.npy"
@@ -68,8 +68,8 @@ def scan_chunk(
         unedited = int(
             sw_parsed is not None
             and ph_parsed is not None
-            and statement_sequence(flatten_statements(sw_parsed))
-            == statement_sequence(flatten_statements(ph_parsed))
+            and statement_set(flatten_statements(sw_parsed))
+            == statement_set(flatten_statements(ph_parsed))
         )
         rows.append((path, sw_ok, ph_ok, unedited))
 

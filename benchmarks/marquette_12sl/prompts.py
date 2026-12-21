@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from functools import lru_cache
 
-from .marquette_12sl_rules import (
+from toolbox.marquette_12sl.rules import (
     CLASSIFICATION_RULES,
     CONNECTOR_TOKENS,
     EXECUTION_ORDER,
@@ -48,13 +48,13 @@ def format_execution_flow() -> str:
 
 @lru_cache(maxsize=1)
 def format_statement_vocabulary() -> str:
-    """Format all allowed adult 12SL statements grouped by category as '[severity] exact text'."""
+    """Format all allowed adult 12SL statements grouped by category as '[severity, acronym] exact text'."""
     grouped: dict[str, list[str]] = defaultdict(list)
-    for text, (category, severity) in STATEMENTS.items():
-        grouped[category].append(f"[{severity}] {text}")
+    for text, (category, severity, acronym) in STATEMENTS.items():
+        grouped[category].append(f"[{severity}, {acronym}] {text}")
 
     lines = [
-        "## Allowed 12SL Statements ([severity_class] exact text)",
+        "## Allowed 12SL Statements ([severity_class, acronym] exact text)",
         f"Connectors/punctuation allowed for composition: {' '.join(sorted(CONNECTOR_TOKENS))}",
     ]
     for category, entries in grouped.items():

@@ -20,7 +20,7 @@ from toolbox.registry import DEFAULT_TOOLS, Toolbox, add_arguments as add_tool_a
 
 from .config import parse_args, save_settings
 from .data import QUESTION_PROMPT, append, iter_responses, load_cases, prepare_ecg, response_text
-from .plot import ecg_png
+from ..plot import ecg_png
 
 console = Console(highlight=False)
 PARADIGMS = ("codeact", "native", "freeform")

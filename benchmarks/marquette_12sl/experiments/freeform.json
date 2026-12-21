@@ -1,7 +1,6 @@
 {
   "dataset": "agh",
   "split": "both",
-  "leads": ["all"],
   "run": {
     "paradigm": "freeform",
     "tools": [],

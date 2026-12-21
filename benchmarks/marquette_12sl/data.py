@@ -375,6 +375,7 @@ def load_cases(
         )
 
     rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
     with index_path.open() as stream:
         header = stream.readline().rstrip("\n").split("\t")
         if header != ["path", "sw_clean", "ph_clean", "unedited"]:
@@ -391,8 +392,13 @@ def load_cases(
                 or (split == "edited" and sw_ok and ph_ok and not is_uned)
             )
             if keep:
+                entry = Path(path)
+                case_id = f"{entry.parent.name}/{entry.stem}" if entry.parent.name else entry.stem
+                if case_id in seen:
+                    raise ValueError(f"Duplicate case_id {case_id!r} in {index_path}")
+                seen.add(case_id)
                 rows.append({
-                    "case_id": Path(path).stem,
+                    "case_id": case_id,
                     "npy_path": path,
                     "dataset": dataset,
                     "unedited": is_uned,
@@ -403,8 +409,6 @@ def load_cases(
     if max_samples is not None:
         rows = rows[:max_samples]
 
-    if len({row["case_id"] for row in rows}) != len(rows):
-        raise ValueError(f"Duplicate case_id stems in {index_path}")
     return rows
 
 

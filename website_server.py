@@ -17,7 +17,11 @@ LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V
 DEFAULT_PORTS = {"agent": 8001, "orah": 8002}
 _LEAD_ALIASES = {lead.upper(): lead for lead in LEADS}
 _REQUIRED_LEADS = frozenset({"I", "II", *LEADS[6:]})
-_UNIT_TO_MV = {"MICROVOLTS": 1e-3, "MILLIVOLTS": 1.0}
+_UNIT_TO_MV = {
+    "mv": 1.0, "millivolt": 1.0, "millivolts": 1.0,
+    "uv": 1e-3, "microvolt": 1e-3, "microvolts": 1e-3,
+    "v": 1e3, "volt": 1e3, "volts": 1e3,
+}
 
 
 def _resample(signal, rate, target_rate):
@@ -76,6 +80,7 @@ def read_ecg(xml, target_rate, *, target_length=None):
             or (rhythm.findtext("SampleType") or "CONTINUOUS_SAMPLES").strip().upper() != "CONTINUOUS_SAMPLES"):
         raise ValueError("Expected a continuous rhythm ECG recording.")
 
+    default_units = (rhythm.findtext("LeadAmplitudeUnits") or "").strip()
     leads = {}
     num_samples = None
     for lead in rhythm.findall("LeadData"):
@@ -83,7 +88,7 @@ def read_ecg(xml, target_rate, *, target_length=None):
         name = _LEAD_ALIASES.get(raw_name.upper())
         if name is None or name in leads:
             raise ValueError("Only standard 12-lead ECGs are supported (unexpected or duplicate lead).")
-        units = (lead.findtext("LeadAmplitudeUnits") or "").strip().upper()
+        units = ((lead.findtext("LeadAmplitudeUnits") or "").strip() or default_units or "microvolts").casefold().replace("μ", "u")
         unit_scale = _UNIT_TO_MV.get(units)
         if ((lead.findtext("LeadSampleSize") or "").strip() != "2"
                 or unit_scale is None
@@ -151,6 +156,8 @@ def read_ecg_reports(xml):
         for stmt in node.findall("DiagnosisStatement"):
             text = (stmt.findtext("StmtText") or "").strip()
             flags = {(f.text or "").strip().upper() for f in stmt.findall("StmtFlag")}
+            if "DELETED" in flags:
+                continue
             if text:
                 buf.append(text)
             if "ENDSLINE" in flags and buf:

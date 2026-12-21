@@ -632,6 +632,7 @@ def main():
             savemat(record_path, {
                 "feats": signal,
                 "curr_sample_rate": 500,
+                "channel_names": LEADS,
                 "measurement_lead": "II",
             })
             opening_image = eko.Image("image/png", ecg_png(signal))

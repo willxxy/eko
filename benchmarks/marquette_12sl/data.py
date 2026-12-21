@@ -36,6 +36,22 @@ _SERIAL_SECTION_PREFIXES: tuple[str, ...] = (
     "the system removed serial comparison",
 )
 
+# Non-diagnostic mode/alert banners stripped without rejecting the adult ECG.
+_BANNER_PREFIXES: tuple[str, ...] = ("*** critical test result:",)
+_BANNER_EXACT: frozenset[str] = frozenset(
+    {
+        "*** age and gender specific ecg analysis ***",
+        "*** critical test result:",
+        "high hr",
+        "low hr",
+        "long qtc",
+        "stemi",
+        "acs / ischemia",
+        "av block",
+        "arrhythmia",
+    }
+)
+
 # Standalone serial/workflow notices that can appear without a COMPAR header.
 _SERIAL_PREFIXES: tuple[str, ...] = (
     "previous ecg",
@@ -175,9 +191,13 @@ def extract_statements(value: object) -> list[str]:
 
 
 def _is_ignored(text_cf: str) -> bool:
-    if text_cf in _SERIAL_EXACT or text_cf in _HOOKUP_EXACT:
+    if text_cf in _BANNER_EXACT or text_cf in _SERIAL_EXACT or text_cf in _HOOKUP_EXACT:
         return True
-    if text_cf.startswith(_SERIAL_PREFIXES) or text_cf.startswith(_HOOKUP_PREFIXES):
+    if (
+        text_cf.startswith(_BANNER_PREFIXES)
+        or text_cf.startswith(_SERIAL_PREFIXES)
+        or text_cf.startswith(_HOOKUP_PREFIXES)
+    ):
         return True
     return "manual comparison required" in text_cf or "disconnected" in text_cf
 

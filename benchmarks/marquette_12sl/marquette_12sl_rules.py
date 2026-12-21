@@ -1,11 +1,11 @@
-"""GE HealthCare Marquette 12SL ECG Analysis Program (v23, 2056246-002C) active rules.
+"""GE HealthCare Marquette 12SL ECG Analysis Program (v23, 2056246-002C) adult signal-only rules.
 
-Pruned to the 229 active 12SL statements and 176 active rules used by the benchmark:
+Scoped to adult waveform-only interpretation (excludes pediatric tables/rules, serial comparison,
+optional Critical Values banners, symptom/NN ACS Tool, and hardware/acquisition metadata):
   - MEASUREMENTS: fiducial points, wave sign conventions, ST/T/QTc formulas
   - EXECUTION_ORDER, RHYTHM_MODIFIER_MAP, CLASSIFICATION_RULES
-  - PEDIATRIC_TABLES: all 12 Davignon age-group tables (Appendix C)
-  - STATEMENTS: all 229 active 12SL MUSE statement codes (Appendix B)
-  - RULES: all 176 active rhythm, adult/pediatric contour, critical-value, and system rules
+  - STATEMENTS: 180 active adult 12SL MUSE statement codes (Appendix B)
+  - RULES: 129 active adult rhythm, contour, and composition rules
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from typing import Any
 
 SOURCE_METADATA: dict[str, Any] = {'algorithm': 'GE HealthCare Marquette 12SL ECG Analysis Program',
  'manual_document_id': '2056246-002C',
- 'age_threshold_years': 16,
  'units': {'amplitude': 'microvolts (uV); 100 uV = 0.1 mV = 1 mm at 10 mm/mV',
            'duration_and_intervals': 'milliseconds (ms)',
            'heart_rate': 'beats per minute (bpm)',
@@ -46,29 +45,18 @@ MEASUREMENTS: dict[str, str] = {
     'QRS_axis_convention': 'Adult QRS axis ranges (p. 68): -89..-30 = LAD, +90..+109 = rightward, +110..+180 = RAD, +181..+269 = right superior (e.g. +240 deg = -120 deg; +270 deg = -90 deg).',
 }
 
-EXECUTION_ORDER: dict[str, list[str]] = {'top_level': ['1. Acquisition / Technical validation (QRS count >= 4, lead placement, data quality, '
-               'hardware fault)',
-               '2. Mode selection: Pediatric if age < 16 years (emits PEDANL); Adult if age >= 16 or age '
-               'unknown (emits AGSPAMI if adult age and sex both entered)',
-               '3. Rhythm analysis (same core engine for adult & pediatric with age-specific thresholds): '
-               'Predominant rhythm -> Allowed rhythm modifiers',
-               '4. Contour analysis: skipped/restricted for ventricular-paced rhythms; Adult contour '
-               'pipeline (age >= 16) or Pediatric contour pipeline (age < 16)',
-               '5. Post-processing: Statement suppressions, ACS Tool (optional), Hi-Spec Screening Criteria '
-               'suppressions (optional)',
-               '6. ECG Classification: max severity class across remaining statements (N < O < B < A)',
-               '7. Critical Values check (optional): prepends CRIT + triggered notifications to top of '
-               'interpretation'],
+EXECUTION_ORDER: dict[str, list[str]] = {'top_level': ['1. Rhythm analysis: Predominant rhythm -> Allowed rhythm modifiers',
+               '2. Adult contour analysis: skipped/restricted for ventricular-paced rhythms',
+               '3. Post-processing: Statement suppressions',
+               '4. ECG Classification: max severity class across remaining statements (N < O < B < A)'],
  'predominant_rhythm_priority': ['1. Electronic Artificial Pacing (APR, VPR, ASVPR, AVDPR)',
                                  '2. Atrial Flutter (FLUT)',
-                                 '3. Ectopic Atrial Rhythm (Adult: EABRAD/EAR/EATACH; Pediatric: '
-                                 'RABRAD/RATACH/LABRAD/LATACH/RAR/LAR)',
+                                 '3. Ectopic Atrial Rhythm (EABRAD, EAR, EATACH)',
                                  '4. Sinus Rhythm (MSBRAD, SBRAD, NSR, SRTH, STACH)',
-                                 '5. Junctional Rhythm (Adult with P: JBRAD/JR/JTACH; No visible P: '
+                                 '5. Junctional Rhythm (with P: JBRAD/JR/JTACH; no visible P: '
                                  'JUNBRAD/JUNCT-R/ACCEL+JUNCT-R)',
-                                 '6. Atrial Fibrillation (AFIB; adult only)',
-                                 '7. Undetermined Rhythm fallback (IVR, WQR, WQTACH, SVT, NQTACH '
-                                 '[pediatric], UR)'],
+                                 '6. Atrial Fibrillation (AFIB)',
+                                 '7. Undetermined Rhythm fallback (IVR, WQR, WQTACH, SVT, UR)'],
  'adult_contour_order': ['1. Arm Lead Electrode Reversal (ARM)',
                          '2. Wolff-Parkinson-White (WPWA, WPWB, WPW) -> if true, skips nearly all downstream '
                          'contour tests',
@@ -77,8 +65,7 @@ EXECUTION_ORDER: dict[str, list[str]] = {'top_level': ['1. Acquisition / Technic
                          '5. Low Voltage QRS & Pulmonary Disease Pattern (LOWV, PULD)',
                          '6. Brugada Type 1 (BRUG1)',
                          '7. Conduction Defects (RSR, IRBBB, IRBBB+RVE+, RBBB, RBBB+RVE+, ILBBB, LBBB, AFB, '
-                         'PFB, BIFB, IVCD, IVCB) -> if LBBB true, skips downstream contour tests (unless ACS '
-                         'Tool evaluates LBBB ST-T)',
+                         'PFB, BIFB, IVCD, IVCB) -> if LBBB true, skips downstream contour tests',
                          '8. Ventricular Hypertrophy (RVH, RVH+2ST, LVH voltage & full LVH + modifiers, '
                          'BIVH)',
                          '9. Infarction (AMI, SMI, LMI, ASMI, ALMI, IMI, IPMI, POSTMI, QESPMI) + infarct '
@@ -90,28 +77,7 @@ EXECUTION_ORDER: dict[str, list[str]] = {'top_level': ['1. Acquisition / Technic
                          '12. T Wave Abnormalities (AQRST, NT, regional ischemia / marked ischemia, ST&, '
                          'NSTT)',
                          '13. Prolonged QT (LNGQT)',
-                         '14. Acute MI / STEMI & RV Involvement (STEMI, CRVI, RV4R) + optional ACS Tool '
-                         '(AIS, LBBBNEW, LBBBACS, LBBBAMI, ACSBCAUS, CROACS)'],
- 'pediatric_contour_order': ['1. Wolff-Parkinson-White (WPW) -> skips other contour tests (QT exception '
-                             'disputed, pp. 122, 146)',
-                             '2. Dextrocardia (DXTRO) -> skips other contour tests (QT exception disputed, '
-                             'pp. 107, 123)',
-                             '3. Atrial Enlargement (RAE, PO+LAE, LAE, BAE)',
-                             '4. Frontal Plane Axis Deviation (LAD3, RAD4, NWA, INDAX)',
-                             '5. Low Voltage QRS (LOWV)',
-                             '6. Brugada Type 1 (BRUG1; age >= 5 years)',
-                             '7. Conduction Defects (IRBBB, RBBB, RBBRVH, IRBBB+RVE+, ILBBB, LBBB, IVCD, '
-                             'IVCB)',
-                             '8. Ventricular Hypertrophy (RVH + 2ST/WSTR, LVH + 2ST/WSTR + QV6, BIVH + '
-                             'PMDPV)',
-                             '9. Infarction (PO+LMI, PO+IMI; SMI/AMI and AC/AU dating not used in '
-                             'pediatrics)',
-                             '10. ST Elevation Abnormalities (Early Repolarization / SERYR1 / SERYR2 / '
-                             'REPOL, Pericarditis, Injury Patterns -> descriptive STELIN)',
-                             '11. ST Depression Abnormalities (JSTN, JST, NST, STDEP2, descriptive STDPIN)',
-                             '12. T Wave Abnormalities (AQRST, NT, descriptive TINVIN [V1-V4 skipped], ST&, '
-                             'NSTT)',
-                             '13. QT Abnormalities (LNGQT, BO+LNGQT, SNDQA modifier)']}
+                         '14. Acute MI / STEMI & RV Involvement (STEMI, CRVI, RV4R)']}
 
 RHYTHM_MODIFIER_MAP: dict[str, list[str]] = {'Sinus Rhythm': ['Sinus arrhythmia', 'PR interval', 'AV block', 'Ectopy', 'Paced complexes'],
  'Ectopic Atrial Rhythm (including Junctional with P waves)': ['Irregular rhythm',
@@ -138,78 +104,13 @@ CLASSIFICATION_RULES: dict[str, Any] = {'severity_order': ('N', 'O', 'B', 'A'),
  'rule': 'Overall ECG classification = highest severity_class (N < O < B < A) among active 12SL statements '
          '(class N modifiers do not elevate severity).'}
 
-# Appendix C Davignon age-group thresholds (months ~30d, years ~365d).
-PEDIATRIC_LIMIT_KEYS: tuple[str, ...] = ('upper_hr_bpm',
- 'lower_hr_bpm',
- 'rad_limit_deg',
- 'lad_limit_deg',
- 'nwa_limit_deg',
- 'lower_pr_ms',
- 'mean_pr_ms',
- 'upper_pr_ms',
- 'qrs_98pct_prolonged_ms',
- 'qrs_wide_ms',
- 'qrs_block_ms',
- 'large_q_iii_uv',
- 'large_q_v6_uv',
- 'small_r_v1_uv',
- 'large_r_v1_uv',
- 'mean_r_v1_uv',
- 'small_s_v1_uv',
- 'large_s_v1_uv',
- 'mean_s_v1_uv',
- 'lower_rs_ratio_v1',
- 'upper_rs_ratio_v1',
- 'large_r_v6_uv',
- 'small_r_v6_uv',
- 'mean_r_v6_uv',
- 'large_s_v6_uv',
- 'mean_s_v6_uv',
- 'lower_rs_ratio_v6',
- 'total_deflection_v6r_v1s_uv',
- 'total_deflection_v4_rs_uv')
-
-_PEDIATRIC_ROWS: tuple[tuple[str, int, int, tuple[int | float | None, ...]], ...] = (
-    ('Less Than One Day Old', 0, 1, (154, 93, 187, 59, None, 80, 110, 160, 75, 90, 110, 450, 200, 500, 2600, 1380, None, 2300, 850, 0.1, None, 1100, None, 420, 950, 320, 0.1, 2800, 5250)),
-    ('At Least a Day Old but Not More Than 2 Days Old', 1, 3, (159, 91, 187, 59, None, 80, 110, 160, 66, 90, 110, 650, 250, 500, 2700, 1440, None, 2100, 850, 0.1, None, 1200, None, 450, 950, 300, 0.1, 2900, 5200)),
-    ('3 to 6 Days Old', 3, 7, (166, 91, 187, 77, None, 70, 100, 140, 68, 90, 110, 550, 300, 300, 2400, 1290, None, 1700, 660, 0.2, None, 1200, 50, 520, 1000, 350, 0.1, 2450, 4900)),
-    ('1 to 3 Weeks Old', 7, 30, (182, 107, 161, 65, None, 70, 100, 140, 80, 90, 110, 600, 300, 300, 2100, 1060, None, 1100, 420, 1, None, 1650, 250, 760, 1000, 340, 0.1, 2100, 4900)),
-    ('1 to 2 Months Old', 30, 90, (179, 121, 113, 13, 180, 70, 100, 130, 76, 90, 110, 750, 300, 300, 1800, 950, None, 1200, 500, 0.3, None, 2150, 500, 1160, 650, 270, 0.2, 2900, 5350)),
-    ('3 to 5 Months Old', 90, 180, (186, 106, 104, 7, 180, 70, 110, 150, 80, 90, 110, 650, 300, 300, 2000, 980, None, 1700, 570, 0.1, None, 2250, 650, 1310, 1000, 290, 0.2, 3200, 6150)),
-    ('6 to 11 Months Old', 180, 365, (169, 109, 99, 6, 180, 70, 110, 160, 76, 90, 110, 850, 300, 150, 2000, 940, 50, 1800, 640, 0.1, 3.9, 2250, 600, 1260, 700, 210, 0.2, 3200, 5350)),
-    ('1 to 2 Years Old', 365, 1095, (151, 89, 101, 7, 180, 80, 110, 150, 76, 90, 110, 600, 300, 250, 1700, 890, 60, 2100, 840, 0.05, 4.3, 2250, 600, 1330, 650, 190, 0.3, 3900, 4950)),
-    ('3 to 4 Years Old', 1095, 1825, (137, 73, 104, 6, 180, 90, 120, 160, 72, 100, 120, 500, 300, 100, 1800, 810, 20, 2100, 1020, 0.03, 2.8, 2450, 800, 1480, 500, 150, 0.6, 4200, 5350)),
-    ('5 to 7 Years Old', 1825, 2920, (133, 65, 143, 11, 180, 90, 120, 160, 79, 100, 120, 400, 450, 50, 1400, 670, 30, 2400, 1200, 0.02, 2.0, 2650, 850, 1630, 400, 120, 0.9, 4700, 5400)),
-    ('8 to 11 Years Old', 2920, 4380, (130, 62, 114, 9, 180, 90, 130, 170, 85, 100, 120, 300, 300, 30, 2500, 540, 30, 2500, 1190, None, 1.8, 2550, 900, 1630, 400, 100, 1.5, 4550, 5300)),
-    ('12 to 15 Years Old', 4380, 5840, (119, 50, 130, 11, 180, 90, 140, 180, 87, 100, 120, 300, 300, None, 1000, 410, 30, 2100, 1080, None, 1.7, 2300, 650, 1430, 400, 80, 1.4, 4100, 5000)),
-)
-
-PEDIATRIC_TABLES: tuple[dict[str, Any], ...] = tuple(
-    {
-        'age_group': age_group,
-        'min_age_days_inclusive': lo,
-        'max_age_days_exclusive': hi,
-        'limits': dict(zip(PEDIATRIC_LIMIT_KEYS, vals)),
-    }
-    for age_group, lo, hi, vals in _PEDIATRIC_ROWS
-)
-
-# All 229 active 12SL statements (Appendix B).
+# All 180 active adult signal-only 12SL statements (Appendix B).
 STATEMENTS: dict[int, dict[str, Any]] = {
-    2: {'acronym': 'PEDANL', 'text': '** * Pediatric ECG analysis * **', 'category': 'Miscellaneous', 'severity_class': 'N'},
-    3: {'acronym': 'AGSPAMI', 'text': '*** Age and gender specific ECG analysis ***', 'category': None, 'severity_class': 'N'},
-    6: {'acronym': '$TWLVW', 'text': 'Leads V2, V3, V4, and V6 are interpolated', 'category': None, 'severity_class': 'N'},
     19: {'acronym': 'SRTH', 'text': 'Sinus rhythm', 'category': 'Predominant Rhythm', 'severity_class': 'N'},
     21: {'acronym': 'SBRAD', 'text': 'Sinus bradycardia', 'category': 'Predominant Rhythm', 'severity_class': 'O'},
     22: {'acronym': 'NSR', 'text': 'Normal sinus rhythm', 'category': 'Predominant Rhythm', 'severity_class': 'N'},
     23: {'acronym': 'STACH', 'text': 'Sinus tachycardia', 'category': 'Predominant Rhythm', 'severity_class': 'O'},
     24: {'acronym': 'MSBRAD', 'text': 'Marked sinus bradycardia', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
-    25: {'acronym': 'RABRAD', 'text': 'Low right atrial bradycardia', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
-    26: {'acronym': 'RATACH', 'text': 'Low right atrial tachycardia', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
-    27: {'acronym': 'LABRAD', 'text': 'Left atrial bradycardia', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
-    28: {'acronym': 'LATACH', 'text': 'Left atrial tachycardia', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
-    29: {'acronym': 'RAR', 'text': 'Low right atrial rhythm', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
-    30: {'acronym': 'LAR', 'text': 'Left atrial rhythm', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
     32: {'acronym': 'BLKED', 'text': 'blocked', 'category': 'Miscellaneous', 'severity_class': 'N'},
     33: {'acronym': 'ACCEL', 'text': 'Accelerated', 'category': 'Miscellaneous', 'severity_class': 'N'},
     34: {'acronym': 'JUNBRAD', 'text': 'Junctional bradycardia', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
@@ -237,7 +138,6 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     172: {'acronym': 'SVR', 'text': 'with slow ventricular response', 'category': 'Rhythm Modifiers', 'severity_class': 'N'},
     174: {'acronym': 'CJP', 'text': 'with a competing junctional pacemaker', 'category': 'Rhythm Modifiers', 'severity_class': 'A'},
     175: {'acronym': 'IRREG', 'text': 'with undetermined rhythm irregularity', 'category': 'Rhythm Modifiers', 'severity_class': 'O'},
-    176: {'acronym': 'IRR', 'text': 'Irregular', 'category': 'Miscellaneous', 'severity_class': 'N'},
     177: {'acronym': '$SWITH', 'text': 'with', 'category': 'Miscellaneous', 'severity_class': 'N'},
     178: {'acronym': '$SOR', 'text': 'or', 'category': 'Miscellaneous', 'severity_class': 'N'},
     179: {'acronym': '$SAND', 'text': 'and', 'category': None, 'severity_class': 'N'},
@@ -258,7 +158,6 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     233: {'acronym': 'CSEC', 'text': 'and consecutive', 'category': 'Rhythm Modifiers', 'severity_class': 'A'},
     234: {'acronym': 'BIGEM', 'text': 'in a pattern of bigeminy', 'category': 'Rhythm Modifiers', 'severity_class': 'O'},
     235: {'acronym': 'WQTACH', 'text': 'Wide QRS tachycardia', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
-    236: {'acronym': 'NQTACH', 'text': 'Narrow QRS tachycardia', 'category': 'Predominant Rhythm', 'severity_class': 'O'},
     237: {'acronym': '$SWQR', 'text': 'Wide QRS rhythm', 'category': 'Predominant Rhythm', 'severity_class': 'O'},
     238: {'acronym': '$SIVR', 'text': 'Idioventricular rhythm', 'category': 'Predominant Rhythm', 'severity_class': 'A'},
     242: {'acronym': 'JESC', 'text': 'with junctional escape complexes', 'category': 'Rhythm Modifiers', 'severity_class': 'O'},
@@ -281,7 +180,6 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     302: {'acronym': 'WPWB', 'text': 'Ventricular pre-excitation, WPW pattern type B', 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'A'},
     303: {'acronym': 'ALTWPW', 'text': 'with fusion or intermittent ventricular pre-excitation (WPW)', 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'A'},
     304: {'acronym': 'WPW', 'text': 'Wolff-Parkinson-White', 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'A'},
-    307: {'acronym': 'DXTRO', 'text': 'Dextrocardia', 'category': 'QRS Axis and Voltage', 'severity_class': 'A'},
     350: {'acronym': 'RAE', 'text': 'Right atrial enlargement', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'B'},
     360: {'acronym': 'LAE', 'text': 'Left atrial enlargement', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'B'},
     369: {'acronym': 'BAE', 'text': 'Biatrial enlargement', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'A'},
@@ -290,7 +188,6 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     383: {'acronym': 'RAD4', 'text': 'Right axis deviation', 'category': 'QRS Axis and Voltage', 'severity_class': 'A'},
     384: {'acronym': 'RAD5', 'text': 'Right superior axis deviation', 'category': 'QRS Axis and Voltage', 'severity_class': 'A'},
     390: {'acronym': 'INDAX', 'text': 'Indeterminate axis', 'category': 'QRS Axis and Voltage', 'severity_class': 'B'},
-    391: {'acronym': 'NWA', 'text': 'Northwest axis', 'category': 'QRS Axis and Voltage', 'severity_class': 'A'},
     410: {'acronym': 'LOWV', 'text': 'Low voltage QRS', 'category': 'QRS Axis and Voltage', 'severity_class': 'B'},
     411: {'acronym': 'PULD', 'text': 'Pulmonary disease pattern', 'category': 'QRS Axis and Voltage', 'severity_class': 'A'},
     435: {'acronym': 'BRUG1', 'text': 'Brugada pattern, type 1', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
@@ -298,7 +195,6 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     437: {'acronym': 'BRUG3', 'text': 'Brugada pattern, type 3', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     440: {'acronym': 'RBBB', 'text': 'Right bundle branch block', 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'A'},
     441: {'acronym': 'RVE+', 'text': ', plus right ventricular hypertrophy', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'A'},
-    442: {'acronym': 'RBBRVH', 'text': 'Right bundle branch block -or- Right ventricular hypertrophy', 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'A'},
     445: {'acronym': 'IRBBB', 'text': 'Incomplete right bundle branch block', 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'B'},
     450: {'acronym': 'RSR', 'text': "RSR' or QR pattern in V1 suggests right ventricular conduction delay", 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'B'},
     460: {'acronym': 'LBBB', 'text': 'Left bundle branch block', 'category': 'Intraventricular Conduction and Pre-excitation', 'severity_class': 'A'},
@@ -322,8 +218,6 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     545: {'acronym': 'QRSW-2ST', 'text': 'with QRS widening and repolarization abnormality', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'A'},
     548: {'acronym': 'LVH3', 'text': 'Moderate voltage criteria for LVH, may be normal variant', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'B'},
     570: {'acronym': 'BIVH', 'text': 'Biventricular hypertrophy', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'A'},
-    571: {'acronym': 'PMDPV', 'text': 'Prominent mid-precordial voltage,', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'A'},
-    572: {'acronym': 'QV6', 'text': 'Deep Q wave in lead V6,', 'category': None, 'severity_class': 'A'},
     700: {'acronym': 'SMI', 'text': 'Septal infarct', 'category': 'Infarction', 'severity_class': 'A'},
     740: {'acronym': 'AMI', 'text': 'Anterior infarct', 'category': 'Infarction', 'severity_class': 'A'},
     760: {'acronym': 'LMI', 'text': 'Lateral infarct', 'category': 'Infarction', 'severity_class': 'A'},
@@ -338,10 +232,6 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     810: {'acronym': 'ASMI', 'text': 'Anteroseptal infarct', 'category': 'Infarction', 'severity_class': 'A'},
     820: {'acronym': 'ALMI', 'text': 'Anterolateral infarct', 'category': 'Infarction', 'severity_class': 'A'},
     821: {'acronym': 'STEMI', 'text': '** ** ACUTE MI / STEMI ** **', 'category': 'Infarction', 'severity_class': 'A'},
-    823: {'acronym': 'LBBBNEW', 'text': '** ** Consider ACUTE MI if LBBB is new ** **', 'category': 'Infarction', 'severity_class': 'A'},
-    826: {'acronym': 'LBBBACS', 'text': '** ** LBBB with primary ST-T abnormality - Consider ACUTE CORONARY SYNDROME (ACS) ** **', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
-    827: {'acronym': 'LBBBAMI', 'text': '** ** LBBB with primary ST elevation abnormality - PROBABLE ACUTE MI ** **', 'category': 'Infarction', 'severity_class': 'A'},
-    828: {'acronym': 'AIS', 'text': '** ** Consider ACUTE CORONARY SYNDROME (ACS) ** **', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     830: {'acronym': 'AC', 'text': ', possibly acute', 'category': 'Infarction', 'severity_class': 'N'},
     831: {'acronym': 'AU', 'text': ', age undetermined', 'category': 'Infarction', 'severity_class': 'N'},
     900: {'acronym': 'NST', 'text': 'Nonspecific ST abnormality', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
@@ -369,12 +259,8 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     1071: {'acronym': 'MSTDIL', 'text': 'Marked ST abnormality, possible inferolateral subendocardial injury', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     1080: {'acronym': 'MSTDAS', 'text': 'Marked ST abnormality, possible anteroseptal subendocardial injury', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     1081: {'acronym': 'MSTDAL', 'text': 'Marked ST abnormality, possible anterolateral subendocardial injury', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
-    1082: {'acronym': 'STDPIN', 'text': 'ST depression in', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
-    1083: {'acronym': 'STELIN', 'text': 'ST elevation in', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
-    1084: {'acronym': 'WSTR', 'text': 'with strain pattern', 'category': 'Chamber Hypertrophy or Enlargement', 'severity_class': 'A'},
     1100: {'acronym': 'ST&', 'text': 'ST &', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     1138: {'acronym': 'STABAND', 'text': 'ST abnormality and', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
-    1139: {'acronym': 'SNDQA', 'text': ', may be secondary to QRS abnormality', 'category': 'Repolarization Abnormalities', 'severity_class': 'N'},
     1140: {'acronym': 'NT', 'text': 'Nonspecific T wave abnormality', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     1141: {'acronym': 'NSTT', 'text': 'Nonspecific ST and T wave abnormality', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     1142: {'acronym': 'QRST', 'text': 'Abnormal QRS-T angle, consider primary T wave abnormality', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
@@ -389,119 +275,24 @@ STATEMENTS: dict[int, dict[str, Any]] = {
     1172: {'acronym': 'MILT', 'text': 'Marked T wave abnormality, consider inferolateral ischemia', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     1180: {'acronym': 'ALT', 'text': 'T wave abnormality, consider anterolateral ischemia', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
     1181: {'acronym': 'MALT', 'text': 'Marked T wave abnormality, consider anterolateral ischemia', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
-    1182: {'acronym': 'TINVIN', 'text': 'T wave inversion in', 'category': 'Repolarization Abnormalities', 'severity_class': 'A'},
-    1340: {'acronym': 'CRIT', 'text': '*** Critical Test Result:', 'category': 'Critical Values', 'severity_class': 'A'},
-    1342: {'acronym': 'CVHIHR', 'text': 'High HR', 'category': 'Critical Values', 'severity_class': 'N'},
-    1343: {'acronym': 'CVLOHR', 'text': 'Low HR', 'category': 'Critical Values', 'severity_class': 'N'},
-    1346: {'acronym': 'CVLQT', 'text': 'Long QTc', 'category': 'Critical Values', 'severity_class': 'N'},
-    1360: {'acronym': 'CVSTEMI', 'text': 'STEMI', 'category': 'Critical Values', 'severity_class': 'N'},
-    1361: {'acronym': 'CVACS', 'text': 'ACS / Ischemia', 'category': 'Critical Values', 'severity_class': 'N'},
-    1362: {'acronym': 'CVAVB', 'text': 'AV Block', 'category': 'Critical Values', 'severity_class': 'N'},
-    1363: {'acronym': 'CVARRHY', 'text': 'Arrhythmia', 'category': 'Critical Values', 'severity_class': 'N'},
-    1450: {'acronym': 'SEP', 'text': 'Septal leads', 'category': 'Names', 'severity_class': 'N'},
-    1451: {'acronym': 'ANT', 'text': 'Anterior leads', 'category': 'Names', 'severity_class': 'N'},
-    1452: {'acronym': 'LAT', 'text': 'Lateral leads', 'category': 'Names', 'severity_class': 'N'},
-    1453: {'acronym': 'INF', 'text': 'Inferior leads', 'category': 'Names', 'severity_class': 'N'},
-    1455: {'acronym': 'ANTSEP', 'text': 'Anteroseptal leads', 'category': 'Names', 'severity_class': 'N'},
-    1456: {'acronym': 'ANTLAT', 'text': 'Anterolateral leads', 'category': 'Names', 'severity_class': 'N'},
-    1458: {'acronym': 'IFLAT', 'text': 'Inferolateral leads', 'category': 'Names', 'severity_class': 'N'},
-    1459: {'acronym': 'RECP', 'text': 'reciprocal', 'category': 'Names', 'severity_class': 'N'},
-    1460: {'acronym': 'ACSBCAUS', 'text': 'ECG interpretation of ACS is based on presence of symptoms and', 'category': 'Repolarization Abnormalities', 'severity_class': 'N'},
-    1462: {'acronym': 'CROACS', 'text': 'ECG not diagnostic for Acute Coronary Syndrome; consider clinical findings', 'category': 'Repolarization Abnormalities', 'severity_class': 'N'},
     1665: {'acronym': 'LPAREN', 'text': '(', 'category': 'Miscellaneous', 'severity_class': 'N'},
     1666: {'acronym': 'RPAREN', 'text': ')', 'category': 'Miscellaneous', 'severity_class': 'N'},
     1669: {'acronym': 'PMFAIL', 'text': '*** Suspect unspecified pacemaker failure', 'category': 'Predominant Rhythm', 'severity_class': 'N'},
     1672: {'acronym': 'ARM', 'text': '*** Suspect arm lead reversal, interpretation assumes no reversal', 'category': 'Technical Problems', 'severity_class': 'N'},
-    1673: {'acronym': 'QCERR', 'text': '*** Poor data quality, interpretation may be adversely affected', 'category': 'Technical Problems', 'severity_class': 'N'},
-    1674: {'acronym': 'AHE', 'text': 'Acquisition hardware fault prevents reliable analysis, carefully check ECG record before interpreting', 'category': None, 'severity_class': 'N'},
-    1676: {'acronym': '$SANLERR3', 'text': '** Less than 4 QRS complexes detected, no interpretation possible **', 'category': 'Technical Problems', 'severity_class': 'N'},
-    1678: {'acronym': '$SANLERR2', 'text': '** No QRS complexes found, no ECG analysis possible **', 'category': 'Technical Problems', 'severity_class': 'N'},
-    1679: {'acronym': 'NSTDLDS', 'text': '** Nonstandard lead placement, ECG interpretation not available **', 'category': 'Technical Problems', 'severity_class': 'N'},
     1680: {'acronym': 'PO', 'text': 'Possible', 'category': 'Miscellaneous', 'severity_class': 'N'},
     1682: {'acronym': 'CRO', 'text': 'Cannot rule out', 'category': 'Miscellaneous', 'severity_class': 'N'},
     1683: {'acronym': 'COMMA', 'text': ',', 'category': None, 'severity_class': 'N'},
     1684: {'acronym': 'NML', 'text': 'Normal ECG', 'category': 'ECG Classification', 'severity_class': 'N'},
     1687: {'acronym': 'ABR', 'text': 'Otherwise normal ECG', 'category': 'ECG Classification', 'severity_class': 'O'},
     1693: {'acronym': 'BORDE', 'text': 'Borderline ECG', 'category': 'ECG Classification', 'severity_class': 'B'},
-    1694: {'acronym': 'BO', 'text': 'Borderline', 'category': 'Miscellaneous', 'severity_class': 'N'},
     1699: {'acronym': 'AB', 'text': 'Abnormal ECG', 'category': 'ECG Classification', 'severity_class': 'A'},
 }
 
-# All 176 active 12SL interpretation rules.
+# All 129 active adult signal-only 12SL rules.
 RULES: tuple[dict[str, Any], ...] = (
-    {
-        'id': 'SYS_PEDANL',
-        'section': 'System / Mode',
-        'scope': 'pediatric',
-        'codes': (2,),
-        'statement_template': '** * Pediatric ECG analysis * **',
-        'criteria': 'patient_age_years < 16.',
-        'modifiers_or_effects': 'Selects pediatric contour criteria and Appendix C pediatric tables.',
-    },
-    {
-        'id': 'SYS_AGSPAMI',
-        'section': 'System / Mode',
-        'scope': 'adult',
-        'codes': (3,),
-        'statement_template': '*** Age and gender specific ECG analysis ***',
-        'criteria': 'patient_age_years >= 16 AND patient_sex is entered.',
-        'modifiers_or_effects': 'Invokes adult age- and gender-specific contour thresholds; if age/sex absent, defaults to conventional adult criteria.',
-    },
-    {
-        'id': 'SYS_TWLVW',
-        'section': 'System / Mode',
-        'scope': 'both',
-        'codes': (6,),
-        'statement_template': 'Leads V2, V3, V4, and V6 are interpolated',
-        'criteria': 'ECG acquired using derived/interpolated precordial lead set (V2, V3, V4, V6 interpolated).',
-    },
-    {
-        'id': 'SYS_NO_QRS',
-        'section': 'Technical Problems',
-        'scope': 'both',
-        'codes': (1678,),
-        'statement_template': '** No QRS complexes found, no ECG analysis possible **',
-        'criteria': 'detected_QRS_count == 0 in 10s record.',
-        'modifiers_or_effects': 'Aborts all rhythm and contour analysis.',
-    },
-    {
-        'id': 'SYS_LT4_QRS',
-        'section': 'Technical Problems',
-        'scope': 'both',
-        'codes': (1676,),
-        'statement_template': '** Less than 4 QRS complexes detected, no interpretation possible **',
-        'criteria': '0 < detected_QRS_count < 4 in 10s record.',
-        'modifiers_or_effects': 'Aborts interpretation.',
-    },
-    {
-        'id': 'SYS_NSTDLDS',
-        'section': 'Technical Problems',
-        'scope': 'both',
-        'codes': (1679,),
-        'statement_template': '** Nonstandard lead placement, ECG interpretation not available **',
-        'criteria': 'Nonstandard lead placement. Appendix B does not specify the detection method.',
-        'modifiers_or_effects': 'Disables automated interpretation.',
-    },
-    {
-        'id': 'SYS_QCERR',
-        'section': 'Technical Problems',
-        'scope': 'both',
-        'codes': (1673,),
-        'statement_template': '*** Poor data quality, interpretation may be adversely affected',
-        'criteria': 'Poor data quality. Appendix B does not specify which quality checks trigger QCERR.',
-    },
-    {
-        'id': 'SYS_AHE',
-        'section': 'Technical Problems',
-        'scope': 'both',
-        'codes': (1674,),
-        'statement_template': 'Acquisition hardware fault prevents reliable analysis, carefully check ECG record before interpreting',
-        'criteria': 'Acquisition hardware fault. Appendix B does not specify the trigger.',
-    },
     {
         'id': 'RHY_APR',
         'section': 'Predominant Rhythm: Electronic Artificial Pacing',
-        'scope': 'both',
         'codes': (295,),
         'statement_template': 'Atrial-paced rhythm',
         'criteria': 'Dominant beats artificially paced: pace spikes precede P waves, and P waves are synchronous with QRS complexes (no ventricular pacing spikes).',
@@ -509,7 +300,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_VPR',
         'section': 'Predominant Rhythm: Electronic Artificial Pacing',
-        'scope': 'both',
         'codes': (296,),
         'statement_template': 'Ventricular-paced rhythm',
         'criteria': 'Dominant beats artificially paced: pace spikes precede QRS complexes AND (no organized atrial activity OR atrial activity asynchronous with QRS).',
@@ -518,7 +308,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_ASVPR',
         'section': 'Predominant Rhythm: Electronic Artificial Pacing',
-        'scope': 'both',
         'codes': (297,),
         'statement_template': 'Atrial-sensed ventricular-paced rhythm',
         'criteria': 'Dominant beats artificially paced: pace spikes precede QRS complexes following non-paced organized atrial activity (e.g., sinus or ectopic atrial rhythm).',
@@ -527,7 +316,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_AVDPR',
         'section': 'Predominant Rhythm: Electronic Artificial Pacing',
-        'scope': 'both',
         'codes': (298,),
         'statement_template': 'AV dual-paced rhythm',
         'criteria': 'Dominant beats artificially paced: pace spikes precede both P waves and QRS complexes.',
@@ -536,7 +324,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_PMFAIL',
         'section': 'Predominant Rhythm: Pacemaker Detection',
-        'scope': 'both',
         'codes': (1669,),
         'statement_template': '*** Suspect unspecified pacemaker failure',
         'criteria': 'fraction of detected pace spikes associated with P waves or QRS complexes < 0.5. NOTE: Only in 12SL v22; retired in later versions.',
@@ -544,7 +331,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_BIVPCK',
         'section': 'Predominant Rhythm: Pacemaker Detection',
-        'scope': 'both',
         'codes': (289,),
         'statement_template': 'Biventricular pacemaker detected',
         'criteria': 'On supported products, detected ventricular spikes exceed ventricular-paced beats by at least 50% (detected_ventricular_pace_spikes >= 1.5 * ventricular_paced_beats for a positive beat count).',
@@ -552,7 +338,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_FLUT',
         'section': 'Predominant Rhythm: Atrial Flutter',
-        'scope': 'both',
         'codes': (162,),
         'statement_template': 'Atrial flutter',
         'criteria': 'Not predominantly paced AND detected atrial/flutter rate in [200, 350] bpm (adult) or [300, 350] bpm (pediatric; via QRST subtraction + time/PSD analysis).',
@@ -560,7 +345,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_EAR_PRE',
         'section': 'Predominant Rhythm: Ectopic Atrial Rhythm (Category Gate)',
-        'scope': 'both',
         'codes': (),
         'statement_template': '(Category gate for Ectopic Atrial Rhythm)',
         'criteria': 'Not paced/flutter AND rigidly coupled P wave detected for primary beat AND no flutter AND no 2nd-degree AV block AND (adult: P_axis < -30 deg OR P_axis > 120 deg; pediatric: P_axis < -20 deg OR P_axis > 100 deg).',
@@ -568,7 +352,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_EABRAD',
         'section': 'Predominant Rhythm: Ectopic Atrial Rhythm',
-        'scope': 'adult',
         'codes': (61,),
         'statement_template': 'Unusual P axis, possible ectopic atrial bradycardia',
         'criteria': 'EAR_GATE passed AND adult AND atrial_rate < 60 bpm.',
@@ -576,7 +359,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_EAR',
         'section': 'Predominant Rhythm: Ectopic Atrial Rhythm',
-        'scope': 'adult',
         'codes': (62,),
         'statement_template': 'Unusual P axis, possible ectopic atrial rhythm',
         'criteria': 'EAR_GATE passed AND adult AND 60 <= atrial_rate <= 100 bpm.',
@@ -584,31 +366,13 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_EATACH',
         'section': 'Predominant Rhythm: Ectopic Atrial Rhythm',
-        'scope': 'adult',
         'codes': (63,),
         'statement_template': 'Unusual P axis, possible ectopic atrial tachycardia',
         'criteria': 'EAR_GATE passed AND adult AND atrial_rate > 100 bpm.',
     },
     {
-        'id': 'RHY_PED_LOW_RIGHT_ATRIAL',
-        'section': 'Predominant Rhythm: Ectopic Atrial Rhythm',
-        'scope': 'pediatric',
-        'codes': (25, 29, 26),
-        'statement_template': 'Low right atrial bradycardia / rhythm / tachycardia',
-        'criteria': 'EAR_GATE passed AND pediatric AND P_axis > 100 deg: RABRAD (25) if atrial_rate < lower_hr_bpm(age); RAR (29) if lower_hr_bpm(age) <= atrial_rate <= upper_hr_bpm(age); RATACH (26) if atrial_rate > upper_hr_bpm(age) (Appendix C).',
-    },
-    {
-        'id': 'RHY_PED_LEFT_ATRIAL',
-        'section': 'Predominant Rhythm: Ectopic Atrial Rhythm',
-        'scope': 'pediatric',
-        'codes': (27, 30, 28),
-        'statement_template': 'Left atrial bradycardia / rhythm / tachycardia',
-        'criteria': 'EAR_GATE passed AND pediatric AND P_axis < -20 deg: LABRAD (27) if atrial_rate < lower_hr_bpm(age); LAR (30) if lower_hr_bpm(age) <= atrial_rate <= upper_hr_bpm(age); LATACH (28) if atrial_rate > upper_hr_bpm(age) (Appendix C).',
-    },
-    {
         'id': 'RHY_SINUS_GATE',
         'section': 'Predominant Rhythm: Sinus Rhythm (Category Gate)',
-        'scope': 'both',
         'codes': (),
         'statement_template': '(Category gate for Sinus Rhythm)',
         'criteria': 'Not paced/flutter/ectopic-atrial AND normal P axis (adult -30..120, pediatric -20..100, both inferred from p. 35). Page 36 lists a rigidly coupled P wave for the primary beat and regular P waves independent of the primary beat, without specifying how to combine them. Rate classification uses ATRIAL rate, including in AV block.',
@@ -616,7 +380,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_MSBRAD',
         'section': 'Predominant Rhythm: Sinus Rhythm',
-        'scope': 'both',
         'codes': (24,),
         'statement_template': 'Marked sinus bradycardia',
         'criteria': 'SINUS_GATE passed AND atrial_rate < 45 bpm (both adult and pediatric).',
@@ -624,7 +387,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_SBRAD',
         'section': 'Predominant Rhythm: Sinus Rhythm',
-        'scope': 'both',
         'codes': (21,),
         'statement_template': 'Sinus bradycardia',
         'criteria': 'SINUS_GATE passed AND (adult: 45 <= atrial_rate <= 59 bpm; pediatric: 45 <= atrial_rate < lower_hr_bpm(age) from Appendix C).',
@@ -632,7 +394,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_NSR',
         'section': 'Predominant Rhythm: Sinus Rhythm',
-        'scope': 'both',
         'codes': (22,),
         'statement_template': 'Normal sinus rhythm',
         'criteria': "SINUS_GATE passed AND (adult: 60 <= atrial_rate <= 100 bpm; pediatric: lower_hr_bpm(age) <= atrial_rate <= upper_hr_bpm(age)) AND (no rhythm modifiers appended OR only SAR 'with sinus arrhythmia' appended).",
@@ -640,7 +401,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_SRTH',
         'section': 'Predominant Rhythm: Sinus Rhythm',
-        'scope': 'both',
         'codes': (19,),
         'statement_template': 'Sinus rhythm',
         'criteria': 'SINUS_GATE passed AND normal sinus rate range (adult: 60..100 bpm; ped: lower_hr..upper_hr) AND any rhythm modifier beyond SAR is appended.',
@@ -648,7 +408,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_STACH',
         'section': 'Predominant Rhythm: Sinus Rhythm',
-        'scope': 'both',
         'codes': (23,),
         'statement_template': 'Sinus tachycardia',
         'criteria': 'SINUS_GATE passed AND (adult: atrial_rate > 100 bpm; pediatric: atrial_rate > upper_hr_bpm(age) from Appendix C).',
@@ -656,7 +415,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_JUNCT_WITH_P',
         'section': 'Predominant Rhythm: Junctional Rhythm (Visible P Waves)',
-        'scope': 'adult',
         'codes': (41, 42, 43),
         'statement_template': 'Unusual P axis and short PR, probable junctional bradycardia / rhythm / tachycardia',
         'criteria': 'Adult only (pediatric leaves short-PR ectopic P as ectopic atrial rhythm). Overlaps EAR_GATE. The simplified order on p. 34 does not resolve this overlap. Requires: rigidly coupled P wave for primary beats AND no flutter/2nd-deg AV block AND PR < 140 ms AND P_axis outside [-60, 240] deg (i.e. retrograde/superior axis): JBRAD (41) if vent_rate < 50 bpm; JR (42) if 50 <= vent_rate <= 75 bpm; JTACH (43) if vent_rate > 75 bpm.',
@@ -664,7 +422,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_JUNCT_NO_P',
         'section': 'Predominant Rhythm: Junctional Rhythm (No Visible P Waves)',
-        'scope': 'both',
         'codes': (34, 267, 33),
         'statement_template': 'Junctional bradycardia / Junctional rhythm / Accelerated junctional rhythm',
         'criteria': 'No P waves found AND regular RR (RR_range < 0.10 * avg_RR) AND narrow primary QRS (adult: QRS_dur < 120 ms; ped: QRS_dur < qrs_wide_ms(age) [Appendix C]) AND vent_rate < 90 bpm. Same rate thresholds for adult & pediatric: JUNBRAD (34) if rate < 45 bpm; JUNCT-R (267) if 45 <= rate <= 65 bpm; ACCEL (33) + JUNCT-R (267) if 65 < rate < 90 bpm.',
@@ -672,7 +429,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_AFIB',
         'section': 'Predominant Rhythm: Atrial Fibrillation',
-        'scope': 'adult',
         'codes': (161,),
         'statement_template': 'Atrial fibrillation',
         'criteria': 'Adult only AND no prior category chosen AND (Test 1 OR Test 2): Test 1: irregularly irregular RR (RR_range > 0.15 * avg_RR AND RR intervals not organized) AND no regular atrial rhythm detected; Test 2: detected atrial/fibrillatory rate > 400 bpm.',
@@ -680,7 +436,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_IVR',
         'section': 'Predominant Rhythm: Undetermined Rhythm',
-        'scope': 'both',
         'codes': (238,),
         'statement_template': 'Idioventricular rhythm',
         'criteria': "Fallback category AND vent_rate <= 40 bpm (adult & ped; underlined '<' on p. 37) AND wide QRS (adult: QRS_dur > 120 ms; ped: > qrs_wide_ms(age)) AND regular RR (RR_range < 0.20 * avg_RR).",
@@ -688,7 +443,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_WQR',
         'section': 'Predominant Rhythm: Undetermined Rhythm',
-        'scope': 'both',
         'codes': (237,),
         'statement_template': 'Wide QRS rhythm',
         'criteria': 'Fallback category AND vent_rate in (40..120] bpm (adult; pediatric upper limit from Appendix C upper_hr_bpm(age)) AND wide QRS (adult: > 120 ms; ped: Appendix C) AND regular RR (RR_range < 0.20 * avg_RR).',
@@ -696,7 +450,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_WQTACH',
         'section': 'Predominant Rhythm: Undetermined Rhythm',
-        'scope': 'both',
         'codes': (235,),
         'statement_template': 'Wide QRS tachycardia',
         'criteria': 'Fallback category AND fast vent_rate (adult: > 120 bpm; ped: > upper_hr_bpm(age)) AND wide QRS (adult: > 120 ms; ped: Appendix C) AND regular RR (RR_range < 0.20 * avg_RR).',
@@ -704,23 +457,13 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_SVT',
         'section': 'Predominant Rhythm: Undetermined Rhythm',
-        'scope': 'both',
         'codes': (271,),
         'statement_template': 'Supraventricular tachycardia',
         'criteria': 'Fallback category AND fast vent_rate (adult: > 140 bpm; ped: > 220 bpm) AND narrow QRS (adult: QRS_dur < 120 ms; ped: Appendix C) AND regular RR (RR_range < 0.20 * avg_RR).',
     },
     {
-        'id': 'RHY_NQTACH',
-        'section': 'Predominant Rhythm: Undetermined Rhythm',
-        'scope': 'pediatric',
-        'codes': (236,),
-        'statement_template': 'Narrow QRS tachycardia',
-        'criteria': 'Fallback category AND pediatric AND upper_hr_bpm(age) < vent_rate < 220 bpm (exactly 220 unspecified) AND narrow QRS (Appendix C) AND regular RR (RR_range < 0.20 * avg_RR).',
-    },
-    {
         'id': 'RHY_UR',
         'section': 'Predominant Rhythm: Undetermined Rhythm',
-        'scope': 'both',
         'codes': (299,),
         'statement_template': 'Undetermined rhythm',
         'criteria': 'Default if none of the above predominant rhythm or undetermined-descriptive criteria are met.',
@@ -728,7 +471,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_SAR',
         'section': 'Rhythm Modifier: Sinus Arrhythmia',
-        'scope': 'both',
         'codes': (251,),
         'statement_template': 'with sinus arrhythmia',
         'criteria': 'Predominant=Sinus AND rigidly coupled P wave for primary beat AND no premature supraventricular or ectopic beats AND (adult: 0.20 * avg_RR <= RR_range <= 0.39 * avg_RR; pediatric: RR_range > 0.40 * avg_RR).',
@@ -736,7 +478,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_MSAR',
         'section': 'Rhythm Modifier: Sinus Arrhythmia',
-        'scope': 'adult',
         'codes': (252,),
         'statement_template': 'with marked sinus arrhythmia',
         'criteria': 'Predominant=Sinus AND adult AND rigidly coupled P wave for primary beat AND no premature supraventricular or ectopic beats AND RR_range >= 0.40 * avg_RR.',
@@ -744,25 +485,14 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_IRREG',
         'section': 'Rhythm Modifier: Irregular Rhythm',
-        'scope': 'adult',
         'codes': (175,),
         'statement_template': 'with undetermined rhythm irregularity',
         'criteria': 'Predominant in {Ectopic atrial, Junctional with P} AND no ectopy detected AND adult AND RR_range > 0.20 * avg_RR.',
         'modifiers_or_effects': 'Suppressed when Hi-Spec screening criteria is ON.',
     },
     {
-        'id': 'MOD_IRR',
-        'section': 'Rhythm Modifier: Irregular Rhythm',
-        'scope': 'pediatric',
-        'codes': (176,),
-        'statement_template': 'Irregular <rhythm>',
-        'criteria': 'Predominant in {Ectopic atrial, Junctional with P} AND no ectopy detected AND pediatric AND RR_range > 0.20 * avg_RR.',
-        'modifiers_or_effects': "Prefixed to predominant rhythm statement (e.g. 'Irregular low right atrial rhythm').",
-    },
-    {
         'id': 'MOD_SPR',
         'section': 'Rhythm Modifier: PR Interval',
-        'scope': 'both',
         'codes': (102,),
         'statement_template': 'with short PR',
         'skip_if': 'WPW detected (WPW suppresses SPR).',
@@ -771,7 +501,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_FAV',
         'section': 'Rhythm Modifier: PR Interval',
-        'scope': 'both',
         'codes': (101,),
         'statement_template': 'with 1st degree AV block',
         'criteria': 'Predominant=Sinus AND (adult: PR >= 210 ms; pediatric: PR >= upper_pr_ms(age) + 20 ms [98th percentile + 20 ms, Appendix C]).',
@@ -779,7 +508,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_PROAV',
         'section': 'Rhythm Modifier: PR Interval',
-        'scope': 'both',
         'codes': (190,),
         'statement_template': 'with prolonged AV conduction',
         'criteria': 'Predominant=Paced AND (adult: PR >= 210 ms; pediatric: PR >= upper_pr_ms(age) + 20 ms [Appendix C]).',
@@ -787,7 +515,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_MBZI',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (103,),
         'statement_template': 'with 2nd degree AV block (Mobitz I)',
         'criteria': 'Predominant in {Sinus, Ectopic atrial, Junctional with P}. Requires at least one beat that: (1) follows RR > 1.4 * max(prev_RR, median_RR), (2) has no rigidly coupled P wave, (3) has 2 P waves preceding it, (4) has PR shorter than average, AND (5) follows a normally shaped beat.',
@@ -795,7 +522,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_MBZII',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (104,),
         'statement_template': 'with 2nd degree AV block (Mobitz II)',
         'criteria': 'Predominant in {Sinus, Ectopic atrial, Junctional with P}. Requires at least one beat that: (1) has >= 2 P waves preceding it, (2) follows a normally shaped beat, AND (3) follows an interval satisfying (RR > 2.2 * max(prev_RR, median_RR) OR (RR > 1.8 * max(prev_RR, median_RR) AND rigidly coupled P wave for this beat)).',
@@ -803,7 +529,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_W2T1_MOBITZ',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (141,),
         'statement_template': 'with 2:1 AV conduction (for MBZI / MBZII)',
         'criteria': '(MBZI or MBZII) stated AND synchronous blocked P wave identified in median complex in addition to synchronous conducted P wave AND alternating pattern (blocked P, conducted P, blocked P, conducted P) detected in rhythm analysis.',
@@ -812,7 +537,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_SAV',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (105,),
         'statement_template': 'with 2nd degree AV block',
         'criteria': 'Predominant in {Sinus, Ectopic atrial, Junctional with P}. Requires: rigidly coupled P wave for primary beats AND atrial_rate < 200 bpm AND |atrial_rate - 2 * vent_rate| < 10 bpm.',
@@ -820,7 +544,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_W2T1_SAV',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (141,),
         'statement_template': 'with 2:1 AV conduction (for SAV)',
         'criteria': 'SAV stated AND synchronous blocked P + conducted P in median complex AND (blocked P, conducted P, blocked P, conducted P) in rhythm AND |atrial_rate - 2 * vent_rate| <= 5 bpm.',
@@ -829,7 +552,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_W3T1_SAV',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (142,),
         'statement_template': 'with 3:1 AV conduction (for SAV)',
         'criteria': 'SAV stated AND |atrial_rate - 3 * vent_rate| <= 10 bpm.',
@@ -838,7 +560,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_W4T1_SAV',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (143,),
         'statement_template': 'with 4:1 AV conduction (for SAV)',
         'criteria': 'SAV stated AND |atrial_rate - 4 * vent_rate| <= 15 bpm.',
@@ -847,7 +568,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_CHB',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (106,),
         'statement_template': 'with complete heart block',
         'criteria': 'Predominant in {Sinus, Ectopic atrial, Junctional with P}. Requires: no Mobitz I/II AND regular atrial rhythm detected AND no rigidly coupled P wave for primary beats AND (atrial_rate - vent_rate) > 6 bpm AND (PR_variance > 200 ms OR (atrial_rate - vent_rate) > 25 bpm).',
@@ -856,7 +576,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_AVDIS',
         'section': 'Rhythm Modifier: AV Block',
-        'scope': 'both',
         'codes': (108,),
         'statement_template': 'with AV dissociation',
         'criteria': 'Predominant in {Sinus, Ectopic atrial, Junctional with P}. Requires: no Mobitz I/II AND no flutter AND regular atrial rhythm detected AND no rigidly coupled P wave for primary beats AND ((atrial_rate - vent_rate) > 25 bpm OR PR_variance > 200 ms).',
@@ -865,7 +584,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_RVR',
         'section': 'Rhythm Modifier: AV Block (AFib)',
-        'scope': 'adult',
         'codes': (171,),
         'statement_template': 'with rapid ventricular response',
         'criteria': 'Predominant=AFIB AND vent_rate > 100 bpm.',
@@ -874,7 +592,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_SVR',
         'section': 'Rhythm Modifier: AV Block (AFib)',
-        'scope': 'adult',
         'codes': (172,),
         'statement_template': 'with slow ventricular response',
         'criteria': 'Predominant=AFIB AND vent_rate < 60 bpm.',
@@ -883,7 +600,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_CJP',
         'section': 'Rhythm Modifier: AV Block (AFib)',
-        'scope': 'adult',
         'codes': (174,),
         'statement_template': 'with a competing junctional pacemaker',
         'criteria': 'Predominant=AFIB AND no electronic pacer spikes detected AND (RR_range < 0.05 * avg_RR OR (3 longest RR intervals are all > 800 ms AND within 40 ms of each other)).',
@@ -892,7 +608,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_VAVB',
         'section': 'Rhythm Modifier: AV Block (Flutter)',
-        'scope': 'both',
         'codes': (107,),
         'statement_template': 'with variable AV block',
         'criteria': 'Predominant=FLUT AND RR_range >= 0.10 * avg_RR.',
@@ -900,7 +615,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_FLUT_XTO1',
         'section': 'Rhythm Modifier: AV Block (Flutter)',
-        'scope': 'both',
         'codes': (141, 142, 143, 144),
         'statement_template': 'with 2:1 / 3:1 / 4:1 / 5:1 AV conduction',
         'criteria': 'Predominant=FLUT AND RR_range < 0.10 * avg_RR AND |atrial_rate - k * vent_rate| <= 10 bpm for k in {2, 3, 4, 5}.',
@@ -909,7 +623,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_PACED_CHB',
         'section': 'Rhythm Modifier: AV Block (Paced)',
-        'scope': 'both',
         'codes': (19, 106),
         'statement_template': 'Sinus rhythm with complete heart block (prefixed to Ventricular-paced rhythm)',
         'criteria': 'Predominant=VPR (not atrial-sensed or atrial-paced) AND P waves detected asynchronous with ventricular pacing with regular P-P interval.',
@@ -918,7 +631,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_ECTOPY_FREQ',
         'section': 'Rhythm Modifier: Ectopy Prefixes',
-        'scope': 'both',
         'codes': (211, 212, 233),
         'statement_template': 'with occasional / with frequent / and consecutive',
         'criteria': 'OCC (211): 1 or 2 premature beats. FREQ (212): > 2 premature beats. CSEC (233): at least one consecutive pair of ectopic-shaped beats AND ((rate < 85 bpm AND pair separation < 600 ms) OR (rate > 85 bpm AND at least 100 ms premature)). Exactly 85 bpm is unspecified.',
@@ -926,7 +638,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_PSVC',
         'section': 'Rhythm Modifier: Ectopy',
-        'scope': 'both',
         'codes': (221,),
         'statement_template': '[with occasional/frequent] premature supraventricular complexes',
         'criteria': 'No Mobitz I/II AND no AV dissociation AND >= 1 premature normally-shaped QRS AND no P wave preceding that QRS.',
@@ -934,7 +645,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_PAC',
         'section': 'Rhythm Modifier: Ectopy',
-        'scope': 'both',
         'codes': (222,),
         'statement_template': '[with occasional/frequent] premature atrial complexes',
         'criteria': 'No Mobitz I/II AND no AV dissociation AND >= 1 premature normally-shaped QRS AND P wave preceding that QRS.',
@@ -942,7 +652,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_PVC',
         'section': 'Rhythm Modifier: Ectopy',
-        'scope': 'both',
         'codes': (231,),
         'statement_template': '[with occasional/frequent] premature ventricular complexes',
         'criteria': '>= 1 premature ectopic-shaped QRS AND wide QRS (adult: > 120 ms; ped: > qrs_wide_ms(age) [Appendix C]) AND no fusion beats detected.',
@@ -950,7 +659,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_BIGEM',
         'section': 'Rhythm Modifier: Ectopy',
-        'scope': 'both',
         'codes': (234,),
         'statement_template': 'in a pattern of bigeminy',
         'criteria': 'Strict 10-second alternating pattern of premature and non-premature beats AND (>= 1 premature ectopic-shaped QRS OR >= 1 PAC/PSVC).',
@@ -958,7 +666,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_SFUS',
         'section': 'Rhythm Modifier: Ectopy (Fusion)',
-        'scope': 'both',
         'codes': (244,),
         'statement_template': 'fusion complexes',
         'criteria': 'QRS different from dominant beat type AND neither premature nor late (not conjugated with OCC/FREQ). Note on p. 45: fusion beat requires ectopic-shaped non-premature QRS, not first QRS in 10s strip, within 100 ms of expected RR.',
@@ -966,7 +673,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_JESC',
         'section': 'Rhythm Modifier: Ectopy (Escape)',
-        'scope': 'both',
         'codes': (242,),
         'statement_template': 'with junctional escape complexes',
         'criteria': 'Unconfirmed. The JESC row on p. 44 repeats PAC. Possible intended criteria from the duplicate PVC row on p. 45: no Mobitz I/II AND >= 1 beat following RR > 1.4 * max(prev_RR, median_RR) AND no preceding P wave AND follows a normally shaped beat.',
@@ -974,7 +680,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_VESC',
         'section': 'Rhythm Modifier: Ectopy (Escape)',
-        'scope': 'both',
         'codes': (243,),
         'statement_template': 'with ventricular escape complexes',
         'criteria': '>= 1 ectopic-shaped beat AND wide QRS (adult: > 120 ms; ped: Appendix C) AND follows RR > 1200 ms AND follows a normally shaped beat. (Applies to general rhythms and AFib/Flutter.)',
@@ -982,7 +687,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_ALTWPW',
         'section': 'Rhythm Modifier: Ectopy (Fusion/Intermittent WPW)',
-        'scope': 'both',
         'codes': (303,),
         'statement_template': 'with fusion or intermittent ventricular pre-excitation (WPW)',
         'criteria': 'Fusion beats present (ectopic-shaped, non-premature, not first QRS in strip, within 100 ms of expected RR) AND no premature ectopic-shaped beats AND delta waves in >= 3 leads of the fusion beat.',
@@ -990,7 +694,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_RETC',
         'section': 'Rhythm Modifier: Ectopy / Retrograde Conduction',
-        'scope': 'both',
         'codes': (245,),
         'statement_template': 'with retrograde conduction',
         'criteria': 'Predominant in {JUNBRAD, JUNCT-R, ACCEL+JUNCT-R} AND no AVDIS/CHB AND regular atrial rhythm detected AND detected_P_count < QRS_count + 5 AND short RP interval.',
@@ -999,7 +702,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_ABER',
         'section': 'Rhythm Modifier: Ectopy (AFib / Flutter)',
-        'scope': 'both',
         'codes': (181,),
         'statement_template': 'with premature ventricular or aberrantly conducted complexes',
         'criteria': 'Predominant in {AFIB, FLUT} AND any complex with morphology different from dominant beat shape not classified as VESC or paced.',
@@ -1007,7 +709,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_PACED_CX',
         'section': 'Rhythm Modifier: Paced Complexes',
-        'scope': 'both',
         'codes': (183, 184, 185, 186),
         'statement_template': '[with occasional/frequent] atrial-paced / ventricular-paced / AV dual-paced / atrial-sensed ventricular-paced complexes',
         'criteria': 'Predominant=any. Paced complexes of given type with morphology different from dominant beat AND predominant rhythm is NOT that same paced rhythm type. Preceded by OCC or FREQ. At most ONE of these 4 statements is emitted (the most frequent type).',
@@ -1015,7 +716,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_PACED_SUPRA_CX',
         'section': 'Rhythm Modifier: Paced Complexes',
-        'scope': 'both',
         'codes': (187, 188),
         'statement_template': '[with occasional/frequent] sinus complexes / supraventricular complexes',
         'criteria': "Predominant=Paced. SCX (187): normal QRS morphology with normal P waves. SVCX (188; manual typo 'SVCZ'): normal QRS morphology with abnormal or no P waves. Preceded by OCC or FREQ. At most ONE of SCX/SVCX is emitted (the most frequent).",
@@ -1023,7 +723,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'MOD_INTRIN',
         'section': 'Rhythm Modifier: Paced Complexes',
-        'scope': 'both',
         'codes': (177, 189),
         'statement_template': 'with intrinsic complexes',
         'criteria': 'Predominant=Paced AND non-paced QRS complexes differing from dominant beat type AND no other paced-complex or ectopy modifier statement made. (Not preceded by OCC/FREQ.)',
@@ -1031,7 +730,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_ARM',
         'section': 'Adult Contour: Technical',
-        'scope': 'adult',
         'codes': (1672,),
         'statement_template': '*** Suspect arm lead reversal, interpretation assumes no reversal',
         'skip_if': 'Ventricular pacemaker present.',
@@ -1040,7 +738,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_WPW',
         'section': 'Adult Contour: Pre-excitation',
-        'scope': 'adult',
         'codes': (300, 302, 304),
         'statement_template': 'Ventricular pre-excitation, WPW pattern type A / type B / Wolff-Parkinson-White',
         'skip_if': 'AFIB or FLUT present OR no P wave present.',
@@ -1050,7 +747,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_RAE',
         'section': 'Adult Contour: Atrial Enlargement',
-        'scope': 'adult',
         'codes': (350,),
         'statement_template': 'Right atrial enlargement',
         'skip_if': 'WPW passed OR vent_rate > 150 bpm OR PR == 0 OR (not sinus rhythm and not atrial pacemaker) OR P_axis < 0 deg OR P_axis > 100 deg.',
@@ -1059,7 +755,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LAE',
         'section': 'Adult Contour: Atrial Enlargement',
-        'scope': 'adult',
         'codes': (1680, 360),
         'statement_template': 'Possible left atrial enlargement / Left atrial enlargement',
         'skip_if': 'Same atrial enlargement skip list as ADULT_RAE.',
@@ -1069,7 +764,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_BAE',
         'section': 'Adult Contour: Atrial Enlargement',
-        'scope': 'adult',
         'codes': (369,),
         'statement_template': 'Biatrial enlargement',
         'skip_if': 'Same atrial enlargement skip list as ADULT_RAE.',
@@ -1078,7 +772,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LAD',
         'section': 'Adult Contour: Frontal Plane Axis',
-        'scope': 'adult',
         'codes': (372,),
         'statement_template': 'Left axis deviation',
         'skip_if': 'WPW passed.',
@@ -1088,7 +781,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_RAD_FAMILY',
         'section': 'Adult Contour: Frontal Plane Axis',
-        'scope': 'adult',
         'codes': (380, 383, 384),
         'statement_template': 'Rightward axis / Right axis deviation / Right superior axis deviation',
         'skip_if': 'WPW passed.',
@@ -1098,7 +790,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_INDAX',
         'section': 'Adult Contour: Frontal Plane Axis',
-        'scope': 'adult',
         'codes': (390,),
         'statement_template': 'Indeterminate axis',
         'skip_if': 'WPW passed.',
@@ -1107,7 +798,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LOWV',
         'section': 'Adult Contour: Low Voltage',
-        'scope': 'adult',
         'codes': (410,),
         'statement_template': 'Low voltage QRS',
         'skip_if': 'WPW passed OR QRS_dur > 120 ms.',
@@ -1117,7 +807,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_S1S2S3_HELPER',
         'section': 'Adult Contour: Pulmonary Disease (Helper)',
-        'scope': 'adult',
         'codes': (),
         'statement_template': '(Helper test: S1, S2, S3 pattern)',
         'skip_if': 'WPW passed OR QRS_dur > 120 ms.',
@@ -1126,7 +815,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_PULD',
         'section': 'Adult Contour: Pulmonary Disease',
-        'scope': 'adult',
         'codes': (411,),
         'statement_template': 'Pulmonary disease pattern',
         'skip_if': 'WPW passed OR QRS_dur > 120 ms.',
@@ -1136,7 +824,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_BRUG1',
         'section': 'Adult Contour: Brugada',
-        'scope': 'adult',
         'codes': (435,),
         'statement_template': 'Brugada pattern, type 1',
         'skip_if': 'QRS_dur > 150 ms OR vent_rate > 150 bpm OR ACS analysis option enabled.',
@@ -1146,7 +833,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_RSR',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (450,),
         'statement_template': "RSR' or QR pattern in V1 suggests right ventricular conduction delay",
         'skip_if': 'WPW passed OR BRUG1 passed.',
@@ -1156,7 +842,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IRBBB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (445,),
         'statement_template': 'Incomplete right bundle branch block',
         'skip_if': 'WPW passed OR BRUG1 passed (also skipped if RBBB/LBBB/IVCB already true per overview pp. 51-52).',
@@ -1166,7 +851,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IRBBB_RVE',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (445, 441),
         'statement_template': 'Incomplete right bundle branch block, plus right ventricular hypertrophy',
         'skip_if': 'WPW passed OR BRUG1 passed.',
@@ -1176,7 +860,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_RBBB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (440,),
         'statement_template': 'Right bundle branch block',
         'skip_if': 'WPW passed OR BRUG1 passed.',
@@ -1186,7 +869,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_RBBB_RVE',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (440, 441),
         'statement_template': 'Right bundle branch block, plus right ventricular hypertrophy',
         'skip_if': 'WPW passed OR BRUG1 passed.',
@@ -1196,7 +878,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_ILBBB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (465,),
         'statement_template': 'Incomplete left bundle branch block',
         'skip_if': 'WPW passed (or RBBB/LBBB/IVCB already passed).',
@@ -1206,7 +887,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LBBB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (460,),
         'statement_template': 'Left bundle branch block',
         'skip_if': 'WPW passed.',
@@ -1216,7 +896,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_AFB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (470,),
         'statement_template': 'Left anterior fascicular block',
         'skip_if': 'WPW passed OR LBBB passed.',
@@ -1226,7 +905,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_PFB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (471,),
         'statement_template': 'Left posterior fascicular block',
         'skip_if': 'WPW passed OR LBBB passed.',
@@ -1236,7 +914,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_BIFB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (480,),
         'statement_template': '*** Bifascicular block ***',
         'skip_if': 'WPW passed.',
@@ -1246,7 +923,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IVCD',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (487,),
         'statement_template': 'Nonspecific intraventricular conduction delay',
         'skip_if': 'WPW passed.',
@@ -1256,7 +932,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IVCB',
         'section': 'Adult Contour: Conduction Defects',
-        'scope': 'adult',
         'codes': (482,),
         'statement_template': 'Nonspecific intraventricular block',
         'skip_if': 'WPW passed.',
@@ -1266,7 +941,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_RVH',
         'section': 'Adult Contour: Ventricular Hypertrophy',
-        'scope': 'adult',
         'codes': (1680, 520),
         'statement_template': 'Possible right ventricular hypertrophy / Right ventricular hypertrophy',
         'skip_if': 'WPW passed OR BRUG1 passed OR RBBB passed OR QRS_balance(V1) < 0 OR S_amp(V1) > 1000 uV OR QRS_axis < 60 deg (or IRBBB+RVE+ passed). Overview p. 54 shows axis > 60 and age > 20, which differ from pp. 75-76.',
@@ -1276,7 +950,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_RVH_2ST',
         'section': 'Adult Contour: Ventricular Hypertrophy',
-        'scope': 'adult',
         'codes': (520, 544),
         'statement_template': 'Right ventricular hypertrophy with repolarization abnormality',
         'criteria': 'Possible RVH (or RVH) passed AND QRS_dur < 120 ms AND in ALL of {V1, V2, V3}: ((STJ > STM OR STJ > STE) OR (STM < -100 OR STE < -100 OR T_amp < -100 uV)) AND in <= 1 of {V4, V5, V6}: (STM < -100 OR STE < -100 OR T_amp < -100 uV).',
@@ -1285,7 +958,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LVH_HELPERS',
         'section': 'Adult Contour: Ventricular Hypertrophy (LVH Sub-Tests)',
-        'scope': 'adult',
         'codes': (530, 531, 533, 534),
         'statement_template': '(LVH Voltage Tests 1-3, Romhilt-Estes, Wide QRS; positive tests appended in parentheses)',
         'skip_if': 'WPW passed OR LBBB stated.',
@@ -1295,7 +967,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LVH_VOLTAGE',
         'section': 'Adult Contour: Ventricular Hypertrophy',
-        'scope': 'adult',
         'codes': (542, 548, 540),
         'statement_template': 'Minimal / Moderate voltage criteria for LVH, may be normal variant / Voltage criteria for left ventricular hypertrophy',
         'skip_if': 'WPW passed OR LBBB stated OR full LVH (541) stated.',
@@ -1305,7 +976,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LVH_DEFINITE',
         'section': 'Adult Contour: Ventricular Hypertrophy',
-        'scope': 'adult',
         'codes': (541, 543, 544, 545),
         'statement_template': 'Left ventricular hypertrophy [with QRS widening] [and] [with repolarization abnormality]',
         'skip_if': 'WPW passed OR LBBB stated.',
@@ -1315,7 +985,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_BIVH',
         'section': 'Adult Contour: Ventricular Hypertrophy',
-        'scope': 'adult',
         'codes': (570, 543, 544, 545),
         'statement_template': 'Biventricular hypertrophy [with QRS widening] [and] [with repolarization abnormality]',
         'skip_if': 'WPW passed OR RBBB passed.',
@@ -1325,7 +994,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_AMI_TESTS',
         'section': 'Adult Contour: Infarction (Anterior Sub-Tests 1-8)',
-        'scope': 'adult',
         'codes': (),
         'statement_template': '(Helper tests AMI 1-8)',
         'skip_if': 'WPW passed OR LBBB stated.',
@@ -1334,7 +1002,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_AMI',
         'section': 'Adult Contour: Infarction',
-        'scope': 'adult',
         'codes': (1682, 1680, 740, 830, 831),
         'statement_template': '[Cannot rule out / Possible] Anterior infarct [, possibly acute / , age undetermined]',
         'skip_if': 'WPW passed OR LBBB stated.',
@@ -1344,7 +1011,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_SMI',
         'section': 'Adult Contour: Infarction',
-        'scope': 'adult',
         'codes': (1682, 700, 830, 831),
         'statement_template': '[Cannot rule out] Septal infarct [, possibly acute / , age undetermined]',
         'skip_if': 'WPW passed OR complete LBBB passed.',
@@ -1354,7 +1020,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LMI',
         'section': 'Adult Contour: Infarction',
-        'scope': 'adult',
         'codes': (1680, 760, 830, 831),
         'statement_template': '[Possible] Lateral infarct [, possibly acute / , age undetermined]',
         'skip_if': 'WPW passed.',
@@ -1364,7 +1029,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_ASMI_ALMI',
         'section': 'Adult Contour: Infarction (Combined Horizontal MIs)',
-        'scope': 'adult',
         'codes': (1682, 1680, 810, 820, 830, 831),
         'statement_template': '[Cannot rule out / Possible] Anteroseptal infarct / Anterolateral infarct [, possibly acute / , age undetermined]',
         'criteria': 'ALMI (820): any AMI passed AND any LMI passed. PO+ALMI if (CRO+AMI or PO+AMI) & PO+LMI; definite ALMI if (LMI & (CRO/PO AMI)) or (AMI & PO+LMI) or (AMI & LMI). ASMI (810): AMI AND SMI (p. 57 diagram). Qualifiers, dating and suppressions for ASMI are unresolved because pp. 83-84 repeat ALMI text. ALMI dating: AC (830) if any constituent MI labeled acute, else AU (831).',
@@ -1373,7 +1037,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IMI_PRETESTS',
         'section': 'Adult Contour: Infarction (Inferior Sub-Tests 1-4)',
-        'scope': 'adult',
         'codes': (),
         'statement_template': '(Helper tests IMI 1-4)',
         'skip_if': 'WPW passed OR LBBB printed.',
@@ -1382,7 +1045,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IMI_MAFB',
         'section': 'Adult Contour: Infarction',
-        'scope': 'adult',
         'codes': (1682, 780, 782),
         'statement_template': 'Cannot rule out inferior infarct (masked by fascicular block?)',
         'skip_if': 'WPW passed OR LBBB printed OR (IMI Test 3 passed AND IMI Test 4 failed).',
@@ -1392,7 +1054,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IMI',
         'section': 'Adult Contour: Infarction',
-        'scope': 'adult',
         'codes': (1682, 1680, 780, 830, 831),
         'statement_template': '[Cannot rule out / Possible] Inferior infarct [, possibly acute / , age undetermined]',
         'skip_if': 'WPW passed OR LBBB printed OR (IMI Test 3 passed AND IMI Test 4 failed).',
@@ -1402,7 +1063,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_IPMI',
         'section': 'Adult Contour: Infarction',
-        'scope': 'adult',
         'codes': (801, 795, 830, 831),
         'statement_template': 'Inferior-posterior infarct [with right ventricular involvement] [, possibly acute / , age undetermined]',
         'skip_if': 'WPW passed.',
@@ -1412,7 +1072,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_POSTMI',
         'section': 'Adult Contour: Infarction',
-        'scope': 'adult',
         'codes': (802, 801, 803, 830, 831),
         'statement_template': 'Posterior infarct / Inferior-posterior infarct / Increased R/S ratio in V1, consider early transition or posterior infarct',
         'skip_if': 'IPMI already passed OR WPW passed.',
@@ -1422,7 +1081,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_NST_ELEV',
         'section': 'Adult Contour: ST Elevation',
-        'scope': 'adult',
         'codes': (900,),
         'statement_template': 'Nonspecific ST abnormality (elevation)',
         'skip_if': 'WPW passed OR (RBBB & vent_rate > 120) OR LBBB passed OR BRUG1 passed OR RBBB passed OR any infarct passed.',
@@ -1432,7 +1090,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_EREP_TESTS',
         'section': 'Adult Contour: ST Elevation (Early Repolarization Helpers 1-6)',
-        'scope': 'adult',
         'codes': (),
         'statement_template': '(Helper tests Early Repolarization 1, 1A, 1B, 2, 3, 4, 5, 6)',
         'skip_if': 'WPW passed OR (RBBB & vent_rate > 120) OR LBBB passed.',
@@ -1441,7 +1098,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_SERYR1',
         'section': 'Adult Contour: ST Elevation',
-        'scope': 'adult',
         'codes': (902,),
         'statement_template': 'ST elevation, consider early repolarization, pericarditis, or injury',
         'skip_if': 'ST elevation global skip (WPW, LBBB, RBBB+HR>120).',
@@ -1451,7 +1107,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_SERYR2',
         'section': 'Adult Contour: ST Elevation',
-        'scope': 'adult',
         'codes': (903,),
         'statement_template': 'ST elevation, probably due to early repolarization',
         'skip_if': 'ST elevation global skip OR EREP Test 5 or 6 passed.',
@@ -1461,7 +1116,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_REPOL',
         'section': 'Adult Contour: ST Elevation',
-        'scope': 'adult',
         'codes': (1000,),
         'statement_template': 'Early repolarization',
         'skip_if': 'ST elevation global skip OR EREP Test 5 or 6 passed OR BRUG1 passed.',
@@ -1471,7 +1125,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_PCARD',
         'section': 'Adult Contour: ST Elevation',
-        'scope': 'adult',
         'codes': (1680, 901),
         'statement_template': '[Possible] Acute pericarditis',
         'skip_if': 'ST elevation global skip OR any infarct passed OR QRS_dur > 120 ms.',
@@ -1481,7 +1134,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_INJURY_TESTS',
         'section': 'Adult Contour: ST Elevation (Injury Pattern Tests 1-6)',
-        'scope': 'adult',
         'codes': (),
         'statement_template': '(Helper tests Injury 1-6 setting injury_flag)',
         'skip_if': 'ST elevation global skip OR any pericarditis passed.',
@@ -1490,7 +1142,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_ANTERIOR_INJURY',
         'section': 'Adult Contour: ST Elevation (Regional Injury)',
-        'scope': 'adult',
         'codes': (964, 930),
         'statement_template': 'ST elevation, consider anterior injury or acute infarct',
         'skip_if': 'ST elevation global skip OR pericarditis passed (sensitive criteria also skip if BRUG1).',
@@ -1500,7 +1151,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LATERAL_INJURY',
         'section': 'Adult Contour: ST Elevation (Regional Injury)',
-        'scope': 'adult',
         'codes': (965, 940),
         'statement_template': 'ST elevation, consider lateral injury or acute infarct',
         'skip_if': 'ST elevation global skip OR pericarditis passed.',
@@ -1510,7 +1160,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_INFERIOR_INJURY',
         'section': 'Adult Contour: ST Elevation (Regional Injury)',
-        'scope': 'adult',
         'codes': (963, 950, 795),
         'statement_template': 'ST elevation, consider inferior injury or acute infarct [with right ventricular involvement]',
         'skip_if': 'ST elevation global skip OR pericarditis passed. FLUT excludes inferior leads from Injury Test 3 (p. 93).',
@@ -1520,7 +1169,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_COMBINED_INJURY',
         'section': 'Adult Contour: ST Elevation (Combined Regional Injury)',
-        'scope': 'adult',
         'codes': (966, 967, 961, 962),
         'statement_template': 'ST elevation, consider anterolateral / inferolateral injury or acute infarct',
         'criteria': 'Anterior + Lateral + Inferior -> ALIHAI (966) + IIOHAI (963). Anterior + Lateral -> ALIHAI (966). Inferior + Lateral -> ILIHAI (967).',
@@ -1529,7 +1177,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_JST',
         'section': 'Adult Contour: ST Depression',
-        'scope': 'adult',
         'codes': (1001, 1002),
         'statement_template': 'Junctional ST depression, probably normal / probably abnormal',
         'skip_if': 'ST-dep global skip (WPW, LBBB, QRS_dur > 125 ms, HR > 120 & RBBB, or (acute MI/injury & max_STE > max_STD)) OR LVHR OR RVH+2ST OR NST(elev) OR RBBB OR BRUG1 OR any acute MI/injury OR any MI.',
@@ -1539,7 +1186,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_NST_DEP',
         'section': 'Adult Contour: ST Depression',
-        'scope': 'adult',
         'codes': (900,),
         'statement_template': 'Nonspecific ST abnormality (depression)',
         'skip_if': 'ST-dep global skip OR LVHR/RVH+2ST OR NST(elev) OR RBBB OR BRUG1.',
@@ -1549,7 +1195,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_STDEP2',
         'section': 'Adult Contour: ST Depression',
-        'scope': 'adult',
         'codes': (1024,),
         'statement_template': 'ST depression, consider subendocardial injury',
         'skip_if': 'ST-dep global skip OR LVHR OR RVH+2ST.',
@@ -1559,7 +1204,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_SUBENDOCARDIAL_INJURY',
         'section': 'Adult Contour: ST Depression (Regional Subendocardial Injury)',
-        'scope': 'adult',
         'codes': (1040, 1050, 1060, 1070, 1081, 1071, 1080),
         'statement_template': 'Marked ST abnormality, possible [septal/anterior/lateral/inferior/anterolateral/inferolateral/anteroseptal] subendocardial injury',
         'skip_if': 'ST-dep global skip. The special LVHR rule lists QRS < 150 ms, with no explicit override of the global > 125 ms exclusion.',
@@ -1569,7 +1213,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_AQRST',
         'section': 'Adult Contour: T Wave',
-        'scope': 'adult',
         'codes': (1142,),
         'statement_template': 'Abnormal QRS-T angle, consider primary T wave abnormality',
         'skip_if': 'T-wave global skip (WPW, LVHR, any injury, complete LBBB, subendocardial injury) OR any infarct OR RBBB OR BRUG1 OR any other T-wave abnormality stated.',
@@ -1579,7 +1222,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_NT',
         'section': 'Adult Contour: T Wave',
-        'scope': 'adult',
         'codes': (1140,),
         'statement_template': 'Nonspecific T wave abnormality',
         'skip_if': 'T-wave global skip OR any infarct OR RBBB OR BRUG1.',
@@ -1589,7 +1231,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_T_ISCHEMIA_ANT',
         'section': 'Adult Contour: T Wave (Ischemia)',
-        'scope': 'adult',
         'codes': (1150, 1151, 1100),
         'statement_template': '[ST &] [Marked] T wave abnormality, consider anterior ischemia',
         'skip_if': 'T-wave global skip OR AMI OR POSTMI OR RBBB OR BRUG1 OR RVH+2ST.',
@@ -1599,7 +1240,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_T_ISCHEMIA_LAT',
         'section': 'Adult Contour: T Wave (Ischemia)',
-        'scope': 'adult',
         'codes': (1160, 1161, 1100),
         'statement_template': '[ST &] [Marked] T wave abnormality, consider lateral ischemia',
         'skip_if': 'T-wave global skip OR LMI passed.',
@@ -1609,7 +1249,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_T_ISCHEMIA_INF',
         'section': 'Adult Contour: T Wave (Ischemia)',
-        'scope': 'adult',
         'codes': (1170, 1171, 1100),
         'statement_template': '[ST &] [Marked] T wave abnormality, consider inferior ischemia',
         'skip_if': 'T-wave global skip OR any IMI passed.',
@@ -1619,7 +1258,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_T_ISCHEMIA_COMBINED',
         'section': 'Adult Contour: T Wave (Combined Ischemia)',
-        'scope': 'adult',
         'codes': (1180, 1181, 1145, 1172, 1100),
         'statement_template': '[ST &] [Marked] T wave abnormality, consider anterolateral / inferolateral ischemia',
         'skip_if': 'T-wave global skip.',
@@ -1629,7 +1267,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_NSTT',
         'section': 'Adult Contour: T Wave',
-        'scope': 'adult',
         'codes': (1141,),
         'statement_template': 'Nonspecific ST and T wave abnormality',
         'criteria': 'All specific ischemia tests failed AND pericarditis failed AND ST depression (STDEP2/subendocardial) failed AND NST passed AND NT passed.',
@@ -1638,7 +1275,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_LNGQT',
         'section': 'Adult Contour: QT Interval',
-        'scope': 'adult',
         'codes': (1143,),
         'statement_template': 'Prolonged QT',
         'skip_if': 'WPW OR IVCB OR RBBB OR LBBB OR QRS_dur > 120 ms OR vent_rate > 120 bpm OR T_offset_confidence == 0 (scale 0..3).',
@@ -1647,7 +1283,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_STEMI',
         'section': 'Adult Contour: Acute MI',
-        'scope': 'adult',
         'codes': (821,),
         'statement_template': '** ** ACUTE MI / STEMI ** **',
         'criteria': '(Any injury pattern cited AND any MI labeled age undetermined [AU]) OR (any infarct statement labeled possibly acute [AC]).',
@@ -1655,341 +1290,14 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'ADULT_CRVI',
         'section': 'Adult Contour: Acute MI (RV Involvement)',
-        'scope': 'adult',
         'codes': (806, 805),
         'statement_template': 'Consider right ventricular involvement in acute inferior infarct / Inferior injury pattern suggests right ventricular involvement, recommend adding leads V3r and V4r to confirm',
         'skip_if': 'Extra lead V4r present in 15-lead ECG (use RVI 795 instead).',
         'criteria': 'STEMI passed AND (inferior or inferolateral injury OR possibly acute inferior or inferior-posterior infarct) AND (STM(III) > STM(II) OR 2nd/3rd-degree AV block present). Final OR placement inferred from a dangling OR on p. 105. Emit CRVI (806) normally, RV4R (805) if ACS Tool is enabled.',
     },
     {
-        'id': 'ADULT_ACS_TOOL',
-        'section': 'Adult Contour: ACS Tool (Optional Neural Network Module)',
-        'scope': 'adult',
-        'codes': (821, 828, 823, 826, 827, 1460, 1462),
-        'statement_template': 'ACS Tool top/bottom interpretive statements',
-        'skip_if': 'ACS Tool disabled OR ventricular-paced rhythm.',
-        'criteria': 'Optional ACS module (assumes symptoms). With LBBB, evaluate ST-T and emit LBBBNEW (823), LBBBACS (826), or LBBBAMI (827). With high neural network probability and no STEMI or LBBB, recheck ST-T using more sensitive criteria, including adjacent and reciprocal leads if ST elevation is found. AIS (828) requires corroborating ECG findings. For detected STEMI or ACS, append ACSBCAUS (1460) with supporting findings. Without supporting ST-T findings, append CROACS (1462). The guide does not give the full decision thresholds or network weights.',
-    },
-    {
-        'id': 'PED_WPW',
-        'section': 'Pediatric Contour: Pre-excitation',
-        'scope': 'pediatric',
-        'codes': (304,),
-        'statement_template': "Wolff-Parkinson-White (manual text: 'Ventricular pre excitation WPW')",
-        'skip_if': 'AFIB or FLUT present OR no P wave present.',
-        'criteria': "Delta wave in >= 3 of 12 leads AND PR != 0 ms AND (-30 < P_axis < 120 deg; manual typo '120 ms') AND (PR < mean_pr_ms(age) OR (PR < mean_pr_ms(age) + 25 ms AND QRS_onset < P_offset + 12 ms AND delta_wave_lead_count > 5)).",
-        'modifiers_or_effects': 'Suppresses SPR. Page 122 exempts prolonged QT from the contour skip, but p. 146 explicitly skips prolonged QT for WPW.',
-    },
-    {
-        'id': 'PED_DXTRO',
-        'section': 'Pediatric Contour: Dextrocardia',
-        'scope': 'pediatric',
-        'codes': (307,),
-        'statement_template': 'Dextrocardia',
-        'skip_if': 'WPW passed.',
-        'criteria': "QRS_deflection(V1) > 1.9 * QRS_deflection(V5) AND QRS_deflection(V1) > 1.9 * QRS_deflection(V6) AND QRS_dur < qrs_block_ms(age) AND in >= 2 of {I, aVL, V5, V6}: ((Q_amp > 0.25 * QRS_deflection & R_amp > 100 uV) OR (RSR' pattern with R_amp < 50 uV & R'_amp > 100 uV & S_amp > 0.25 * QRS_deflection)).",
-        'modifiers_or_effects': 'Skips subsequent contour tests. Page 107 exempts prolonged QT, p. 123 says to skip all, and p. 146 does not list DXTRO as a QT exclusion.',
-    },
-    {
-        'id': 'PED_RAE',
-        'section': 'Pediatric Contour: Atrial Enlargement',
-        'scope': 'pediatric',
-        'codes': (350,),
-        'statement_template': 'Right atrial enlargement',
-        'skip_if': 'WPW OR PR == 0 OR (not sinus and not atrial pacemaker) OR P_axis < right_atrial_limit(age) OR P_axis > left_atrial_limit(age). These P-axis limits are not given in Appendix C.',
-        'criteria': 'P_amp > 250 uV in any lead.',
-    },
-    {
-        'id': 'PED_LAE',
-        'section': 'Pediatric Contour: Atrial Enlargement',
-        'scope': 'pediatric',
-        'codes': (1680, 360),
-        'statement_template': '[Possible] Left atrial enlargement',
-        'skip_if': 'Same pediatric atrial enlargement skip list as PED_RAE.',
-        'criteria': "Possible LAE (PO+LAE): (P_dur(II) > 125 ms & P_amp(II) > 100 uV) OR (P_amp(V1) > 40 uV [unit inferred, p. 123 prints amplitude in ms] & ((P'_amp(V1) < -100 uV & P'_dur(V1) > 60 ms) OR (P'_amp(V1) < -125 uV & P'_dur(V1) > 50 ms) OR (P'_amp(V1) < -150 uV & P'_dur(V1) > 40 ms))). Definite LAE (360): Possible LAE passed AND (P'_amp(V1) < -200 uV OR (P_dur(II) > 140 ms & P'_amp(V1) < -100 uV)).",
-        'modifiers_or_effects': 'PO+LAE suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_BAE',
-        'section': 'Pediatric Contour: Atrial Enlargement',
-        'scope': 'pediatric',
-        'codes': (369,),
-        'statement_template': 'Biatrial enlargement',
-        'skip_if': 'Same pediatric atrial enlargement skip list as PED_RAE.',
-        'criteria': 'LAE passed AND RAE passed.',
-    },
-    {
-        'id': 'PED_AXIS',
-        'section': 'Pediatric Contour: Frontal Plane Axis',
-        'scope': 'pediatric',
-        'codes': (372, 383, 391, 390),
-        'statement_template': 'Left axis deviation / Right axis deviation / Northwest axis / Indeterminate axis',
-        'skip_if': "WPW passed OR DXTRO passed (p. 123 prints 'and', but pp. 122-123 skip other tests for either finding).",
-        'criteria': 'Uses Appendix C lad_limit_deg(age), rad_limit_deg(age), nwa_limit_deg(age) (all six <= and >= comparisons below are inferred from context because the symbols are missing on p. 124. No NWA limit on pp. 303-306): LAD3 (372): QRS_axis <= lad_limit_deg(age) OR (QRS_axis > nwa_limit_deg(age) & Q_amp(I or aVL) > 40 uV & Q_amp(II,III,aVF) <= 40 uV). RAD4 (383): QRS_axis >= rad_limit_deg(age) OR (QRS_axis >= nwa_limit_deg(age) & Q_amp(I,aVL) <= 40 uV & Q_amp(II,III, or aVF) > 40 uV). NWA (391): QRS_axis > nwa_limit_deg(age) AND ((Q_amp(I or aVL) > 40 uV & Q_amp(II,III, or aVF) > 40 uV) OR no Q wave in {I, aVL, II, III, aVF}). INDAX (390): in I, II, III: R_amp - S_amp <= 50 uV OR QRS_balance < 0.10 * QRS_deflection.',
-        'modifiers_or_effects': 'RAD4 and NWA suppressed when Hi-Spec screening is ON; p. 131 suppresses RAD for any RBBB statement and LAD for ILBBB.',
-    },
-    {
-        'id': 'PED_LOWV',
-        'section': 'Pediatric Contour: Low Voltage',
-        'scope': 'pediatric',
-        'codes': (410,),
-        'statement_template': 'Low voltage QRS',
-        'skip_if': 'WPW passed OR DXTRO passed OR QRS_dur > 120 ms.',
-        'criteria': '(QRS_deflection < 500 uV in ALL frontal leads) OR (QRS_deflection < 1500 uV in ALL precordial leads AND QRS_deflection < 1000 uV in ALL frontal leads).',
-        'modifiers_or_effects': 'Suppressed if RVH or LVH passed.',
-    },
-    {
-        'id': 'PED_BRUG1',
-        'section': 'Pediatric Contour: Brugada',
-        'scope': 'pediatric',
-        'codes': (435,),
-        'statement_template': 'Brugada pattern, type 1',
-        'skip_if': 'QRS_dur > 150 ms OR vent_rate > 150 bpm OR age < 5 years.',
-        'criteria': "Pattern in V1 or V2: STJ > 200 uV AND STE < 400 uV AND STJ > STM > STE AND T_amp <= 0 uV (underlined '<'). AND Test 1: min(STJ,STM)(V4) < 200 uV AND count(non-V1..V3 leads with min(STJ,STM) > 100 uV) <= 1 AND count(all 12 leads with max(STJ,STM,STE) < -100 uV) <= 2 AND NOT(both elevation and depression by those thresholds) AND count(lateral {V4,V5,V6,I,aVL} with T or T' < -100 uV) <= 1 AND count(V1..V4 with Q_amp > 0 uV) <= 2 (all counts underlined '<'). AND Test 2: (0 > ST_delta_40 > -400 uV in V1 & V2) OR count(lateral {V4,V5,V6,I,aVL} with S_dur >= 40 ms) <= 3 (both underlined).",
-        'modifiers_or_effects': 'Skips IRBBB, RBBB, RBBRVH, RVH, EREP Tests 3-4, REPOL, anterior leads in Injury Test 3, JST, first NST depression test, AQRST, NT.',
-    },
-    {
-        'id': 'PED_RBBB_HELPERS',
-        'section': 'Pediatric Contour: Conduction (RBBB Helper Tests 1-6B)',
-        'scope': 'pediatric',
-        'codes': (),
-        'statement_template': '(Helper tests RBBB 1, 2, 3, 4, 5A, 5B, 6A, 6B; Appendix C qrs_block_ms(age))',
-        'skip_if': 'WPW OR DXTRO OR BRUG1 passed.',
-        'criteria': "dur_var(V1) = Q_dur(V1) + R_dur(V1) + S_dur(V1); dur_var(V6) = Q_dur(V6) + R_dur(V6). Test 1: R or R' present in V1 with no S or S'. Test 2 (if Test 1 fails): QRS_dur > qrs_block_ms(age) AND S_dur > (1/3)*qrs_block_ms(age) in >= 2 of {I,aVL,V4,V5,V6} AND QRS_area(V1) > 0 AND ((S+min_ST < 100 & < R) OR (S+min_ST)/R < 0.30 OR ((S+min_ST)/R < 0.50 & QRS>130) OR same 3 conditions for S' and R' in V1). Test 3: R' in V1 with duration > 40 ms (p. 127 subtracts Q+R+S+R'+S' durations from QRS duration to derive R' duration, a circular definition). Test 4: R'_dur(V1) > 2 * dur_var(V1) AND S_dur(V6) > 2 * dur_var(V6). Test 5A: QRS_area(V1) > 0 & notch after R peak in V1 & notch_depth >= 200 uV (underlined '>'). Test 5B: QRS_area(V1) present & notch after R peak in V1 & notch_depth > 100 uV. Test 6A: QRS_dur < 90 ms & RBBB Criteria 1-8 failed & IRBBB Test 1 failed. Test 6B: RBBB Criteria 1-12 failed & IRBBB failed & Test 6A failed & QRS_dur <= qrs_block_ms(age) + 20 ms & S_dur(V6) < 1.4 * R_dur(V6).",
-    },
-    {
-        'id': 'PED_RBBB',
-        'section': 'Pediatric Contour: Conduction Defects',
-        'scope': 'pediatric',
-        'codes': (440,),
-        'statement_template': 'Right bundle branch block',
-        'skip_if': 'WPW OR DXTRO OR BRUG1 passed.',
-        'criteria': "Gate: QRS_dur > qrs_98pct_prolonged_ms(age) AND QRS_area(V1) > 0 AND (RBBB Test 1 OR 2 OR 3 passed) AND any of Criteria 1-12: C1: RBBB Test 4 passed. C2: QRS_dur >= 120 ms (underlined '>') & S_dur(V6) > 2 * R_dur(V6). C3: R'_dur(V1) > dur_var(V1)+10 & S_dur(V6) > 2*R_dur(V6) & (S_dur(V6) > 1.5*dur_var(V6) OR Q_amp(V6) < 200 uV). C4: S_dur(V6) > 3*R_dur(V6) OR S_dur(V5) > 5*R_dur(V5). C5: R'_dur(V1) > 1.5*dur_var(V1) & QRS_dur > 130 ms. C6: R'_amp(V1)==0 & S_amp(I)<100 & RBBB Test 5 passed [5A/5B not specified] & S_dur(V6) > 2*R_dur(V6) & (S_dur(V6) > 1.5*dur_var(V6) OR Q_amp(V6)<200). C7: R_amp(V1)>100 & R'_amp(V1)>100 & R'_dur(V1) > 2*R_dur(V1) & R'_dur(V1) > (R+S)_dur(V1) & S_dur(V6) > 2*R_dur(V6) & (S_dur(V6) > 1.5*dur_var(V6) OR Q_amp(V6)<200). C8: QRS_dur > qrs_block_ms(age) & S_dur(V6) > 2.5*R_dur(V6) & S_dur(V7 [as printed, V6 is conjecture]) > 1.5*dur_var(V6). C9: QRS_dur > 140 ms & >= 1 of {I,aVL,V4,V5,V6} has ((S_dur>60 & R'_dur(V6)==0) OR (R'_dur(V6)!=0 & S'_dur(V6)>60)). C10: QRS_dur > 130 ms & > 1 of {I,aVL,V4,V5,V6} has ((S_dur>70 & R'_dur(V6)==0) OR (R'_dur(V6)!=0 & S'_dur(V6)>70)). C11: IRBBB Test 1 failed & RBBB Test 6 passed [6A/6B not specified] & C1-10 failed & R'_dur(V1) > 1.3*R_dur(V1) & S_dur(V6) > 1.5*R_dur(V6) & QRS_dur > qrs_block_ms(age). C12: IRBBB Tests 1-2 failed & RBBB Test 6 failed & C1-11 failed & R,R',S(V1) > 100 uV & S_dur(V6) > 0.5*qrs_block_ms(age) & QRS_dur > qrs_block_ms(age)+20 ms.",
-        'modifiers_or_effects': 'Suppresses all RAD statements; skips hypertrophy tests.',
-    },
-    {
-        'id': 'PED_IRBBB',
-        'section': 'Pediatric Contour: Conduction Defects',
-        'scope': 'pediatric',
-        'codes': (445, 441),
-        'statement_template': 'Incomplete right bundle branch block [, plus right ventricular hypertrophy]',
-        'skip_if': 'WPW OR DXTRO OR BRUG1 passed.',
-        'criteria': "Gate: QRS_dur >= qrs_98pct_prolonged_ms(age) (underlined '>') AND QRS_area(V1) > 0 AND RBBB Test 1 passed AND any of IRBBB Tests 1-3: Test 1: RBBB C1-8 failed & QRS_dur < 90 ms & R'_amp(V1) != 0 & S'_amp(V1) < 100 uV & R_amp(V1) > 100 uV. Test 2: RBBB C1-10 failed & IRBBB T1 failed & RBBB T6 failed & R'_dur(V1) > 1.3*R_dur(V1) & S_dur(V6) > 1.5*R_dur(V6) & QRS_dur < qrs_block_ms(age) & R_amp(V1) > 100 uV. Test 3: RBBB C1-12 failed & IRBBB T1-2 failed & RBBB T6 failed & R,R',S(V1) > 100 uV & S_dur(V6) > 0.5*qrs_block_ms(age) & (qrs_block_ms(age) - 20 < QRS_dur < qrs_block_ms(age)). Plus RVH (RVE+, 441; p. 131): if IRBBB passed & RBBB C1-12 failed AND ((age < 1 yr & max_R(V1) > 1000 uV) OR (age > 1 yr & max_R(V1) > 1500 uV)). Age exactly 1 year is unspecified.",
-        'modifiers_or_effects': 'IRBBB and RVE+ suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_RBBRVH',
-        'section': 'Pediatric Contour: Conduction Defects',
-        'scope': 'pediatric',
-        'codes': (442,),
-        'statement_template': 'Right bundle branch block -or- Right ventricular hypertrophy',
-        'skip_if': 'WPW OR DXTRO OR BRUG1 passed.',
-        'criteria': "QRS_area(V1) > 0 & (RBBB T1 or T2 passed) & RBBB C1-12 failed & IRBBB failed & RBBB T6A & T6B failed AND (Test 1: QRS_dur > qrs_block_ms(age) + 20 ms & S_dur(V6) != 0 & no R' in V6; OR Test 2: S_dur(V6) > R_dur(V6) + 10 ms & RBBB Test 5B passed).",
-        'modifiers_or_effects': 'Bypasses pediatric ventricular hypertrophy tests (p. 109).',
-    },
-    {
-        'id': 'PED_ILBBB',
-        'section': 'Pediatric Contour: Conduction Defects',
-        'scope': 'pediatric',
-        'codes': (465,),
-        'statement_template': 'Incomplete left bundle branch block',
-        'skip_if': 'WPW OR DXTRO passed.',
-        'criteria': "ILBBB QRS duration for age (mapping to qrs_wide_ms is inferred) < QRS_dur < qrs_block_ms(age) AND QRS_balance(V1,V2) < 0 AND (Q or S dur >= (2/3)*qrs_block_ms(age) in V1 and V2; underlined '>') AND no Q wave in >= 2 of {I, V5, V6} AND (R_dur [measurement inferred, omitted on p. 131] >= 0.5*qrs_block_ms(age) in >= 2 of {I, aVL, V5, V6}; underlined '>').",
-        'modifiers_or_effects': 'Suppresses leftward axis (LAD3).',
-    },
-    {
-        'id': 'PED_LBBB',
-        'section': 'Pediatric Contour: Conduction Defects',
-        'scope': 'pediatric',
-        'codes': (460,),
-        'statement_template': 'Left bundle branch block',
-        'skip_if': 'WPW OR DXTRO passed.',
-        'criteria': "2*QRS_area > (1/40)*(QRS_dur * max_R_amp) in V1 or V6 AND QRS_balance(V1,V2) < 0 AND (Q or S dur > (1/6)*qrs_block_ms(age) in V1 & V2) AND no Q in >= 2 of {I, V5, V6} AND (R_dur + R'_dur > qrs_block_ms(age) - 20 ms in >= 1 of {I, V5, V6}) AND (QRS_dur > 1.3 * qrs_block_ms(age) OR (QRS_dur > (7/6)*qrs_block_ms(age) & sum_{I,aVL,V6}(R_dur + R'_dur) > 2*qrs_block_ms(age)) OR (QRS_dur > qrs_block_ms(age) [operator missing on p. 132, > inferred] & sum_{I,aVL,V6}(R_dur) > 2*qrs_block_ms(age) & 5*QRS_area > 0.1*(QRS_dur*max_R_amp) in >= 2 of {I,aVL,V6})). INTERNAL SILENT-LBBB: if not stated, QRS_balance(V1) < 0 & QRS_dur > (7/6)*qrs_block_ms(age) -> treat as complete LBBB internally.",
-        'modifiers_or_effects': 'Skips hypertrophy, lateral MI, ST, T, and QT tests. The inferior MI criteria on p. 136 do not list LBBB.',
-    },
-    {
-        'id': 'PED_IVCD',
-        'section': 'Pediatric Contour: Conduction Defects',
-        'scope': 'pediatric',
-        'codes': (487,),
-        'statement_template': 'Nonspecific intraventricular conduction delay',
-        'skip_if': 'WPW OR DXTRO passed.',
-        'criteria': '(qrs_block_ms(age) - 7 ms) < QRS_dur < qrs_block_ms(age) AND RBBB, LBBB, IRBBB, ILBBB all failed.',
-        'modifiers_or_effects': 'Suppressed when Hi-Spec screening is ON, or if RVH or LVH passed.',
-    },
-    {
-        'id': 'PED_IVCB',
-        'section': 'Pediatric Contour: Conduction Defects',
-        'scope': 'pediatric',
-        'codes': (482,),
-        'statement_template': 'Nonspecific intraventricular block',
-        'skip_if': 'WPW OR DXTRO passed.',
-        'criteria': 'QRS_dur > qrs_block_ms(age) AND RBBB failed AND LBBB failed.',
-    },
-    {
-        'id': 'PED_RVH',
-        'section': 'Pediatric Contour: Ventricular Hypertrophy',
-        'scope': 'pediatric',
-        'codes': (1680, 520, 544, 1084),
-        'statement_template': '[Possible] Right ventricular hypertrophy [with repolarization abnormality / with strain pattern]',
-        'skip_if': 'WPW OR DXTRO OR IRBBB OR RBBB OR LBBB OR BRUG1 (or RBBRVH).',
-        'criteria': "Possible RVH (PO+RVH): (max(S,S')(V6) > large_s_v6_uv(age) + 200 uV & max(S,S')(V6) > 0.25 * QRS_deflection(V6)) OR (S_amp(V6) != 0 & max_R(V6)/max_S(V6) < lower_rs_ratio_v6(age)) OR (S_amp(V1) != 0 & max_R(V1)/S_amp(V1) > upper_rs_ratio_v1(age)) OR (0 < age < 8 years & T_amp(V1) > 100 uV & T'_amp(V1) == 0 & STE(V6) > 0 & special_T(V5,V6) > 50 uV) OR (Q_amp(V1) > 20 uV & max_R(V1) > 500 uV). Definite RVH (520): max_R(V1) > large_r_v1_uv(age) OR (Q_amp(V1) > 20 uV & max_R(V1) > 750 uV). RVH+2ST (544): RVH passed & NOT IRBBB & in ALL {V1,V2,V3}: ((STJ>STM or STJ>STE) or (STM/STE/T < -100 uV)) & in <= 1 of {V4,V5,V6}: STM/STE/T < -100 uV. RVH+WSTR (1084): in >= 2 of {V1,V2,V3}: STM > STE > T_amp & T_amp < -200 uV. (If both 2ST & WSTR pass, append WSTR only.)",
-        'modifiers_or_effects': 'Suppresses IVCD and LOWV. PO+RVH suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_LVH',
-        'section': 'Pediatric Contour: Ventricular Hypertrophy',
-        'scope': 'pediatric',
-        'codes': (1680, 541, 544, 1084, 572),
-        'statement_template': '[Possible] Left ventricular hypertrophy [with repolarization abnormality / with strain pattern] / Deep Q wave in lead V6, possible LVH',
-        'skip_if': 'WPW OR DXTRO OR complete LBBB OR RBBB (or RBBRVH).',
-        'criteria': 'Possible LVH (PO+LVH2): (max_S(V1) > large_s_v1_uv(age) & max_S(V1) > 0.25*QRS_deflection(V1)) OR max_R(V6) > large_r_v6_uv(age). Definite LVH (541): Possible LVH passed AND ((max_R(V6) + max_S(V1) > total_deflection_v6r_v1s_uv(age)) OR (max_S(V1) > large_s_v1_uv(age) + 500 uV & max_R(V6) > large_r_v6_uv(age) + 500 uV)). LVH+2ST (544): in >= 1 of {I, aVL, V4, V5, V6}: (STJ>STM or STJ>STE) & STE < -50 uV & R_amp > 1100 uV & (PO+LVH2 OR LVH2 OR max_R(V6) > large_r_v6_uv(age) - 200 uV). LVH+WSTR (1084): LVH+2ST passed & in >= 2 of {I, aVL, V4, V5, V6}: QRS_balance > 0 & STM > STE > T_amp & T_amp < -200 uV. QV6+PO+LVH2 (572+1680+541): PO+LVH2, LVH2, and LVH+2ST all failed AND Q_amp(V6) > large_q_v6_uv(age) + 200 uV.',
-        'modifiers_or_effects': 'Suppresses IVCD and LOWV. PO+LVH2 and QV6+PO+LVH2 suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_BIVH',
-        'section': 'Pediatric Contour: Ventricular Hypertrophy',
-        'scope': 'pediatric',
-        'codes': (1680, 570, 571, 544, 1084),
-        'statement_template': '[Prominent mid-precordial voltage,] [Possible] Biventricular hypertrophy [with repolarization abnormality / with strain pattern]',
-        'skip_if': 'WPW OR DXTRO OR any RBBB OR LBBB.',
-        'criteria': 'Test 1 (PO+BIVH): LVH passed AND (max_R(V1) > mean_r_v1_uv(age)+300 uV OR max_S(V6) > mean_s_v6_uv(age)+300 uV). Test 2 (PO+BIVH): LVH failed & RVH passed AND (max_S(V1) > mean_s_v1_uv(age)+300 uV OR max_R(V6) > mean_r_v6_uv(age)+300 uV). Test 3 (PMDPV+PO+BIVH, 571+1680+570): LVH & RVH failed AND V4 ratio of QRS deflection < 0.35 (numerator unspecified) AND QRS_deflection(V4) > total_deflection_v4_rs_uv(age). Definite BIVH (570): LVH AND RVH both passed (+2ST if LVH/RVH 2ST passed; +WSTR if LVH/RVH WSTR passed).',
-        'modifiers_or_effects': 'Definite BIVH suppresses RVH & LVH. PMDPV+PO+BIVH suppresses QV6. PO+BIVH & PMDPV+PO+BIVH suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_LMI',
-        'section': 'Pediatric Contour: Infarction',
-        'scope': 'pediatric',
-        'codes': (1680, 760),
-        'statement_template': 'Possible lateral infarct',
-        'criteria': 'LBBB failed AND in >= 3 of {I, aVL, V4, V5, V6}: Q_amp > 100 uV & Q_dur > 24 ms & Q/R > 0.40.',
-        'modifiers_or_effects': 'Suppresses QV6. PO+LMI suppressed when Hi-Spec screening is ON. (No SMI/AMI or AC/AU dating in pediatrics.)',
-    },
-    {
-        'id': 'PED_IMI',
-        'section': 'Pediatric Contour: Infarction',
-        'scope': 'pediatric',
-        'codes': (1680, 780),
-        'statement_template': 'Possible inferior infarct',
-        'criteria': 'RVH, BIVH, LVH, and RBBB all failed AND Q_dur(aVF) > 30 ms & Q_amp(aVF) > 100 uV & Q/R(aVF) > 0.35.',
-        'modifiers_or_effects': 'Suppresses QV6. PO+IMI suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_ST_ELEV_EREP_PCARD',
-        'section': 'Pediatric Contour: ST Elevation (Early Repol & Pericarditis)',
-        'scope': 'pediatric',
-        'codes': (902, 903, 1000, 1680, 901),
-        'statement_template': 'ST elevation [early repolarization / pericarditis]',
-        'skip_if': 'WPW OR DXTRO OR LBBB OR RBBB OR QRS_dur > 120 ms OR LVH+2ST OR RVH+2ST OR BIVH+2ST (p. 115). PCARD also skips if any MI.',
-        'criteria': "Use adult EREP Tests 1-6 and SERYR1/SERYR2/REPOL rules with these exceptions: Test 1 requires STJ and STM > 75 uV in precordial leads (strict). If age < 12 years skip V2-V3 in Tests 1/4/5 and pericarditis, and V3 in Test 6. The SERYR2 conflict also occurs on pp. 137-138. PO+PCARD: >= 5 leads with min_ST >= 75 uV in {I,II,aVF} or >= 90 uV in V2..V6 AND in any of {I,II,V4,V5,V6}: T - min_ST > 0 and STJ - (STJ or STM) > T - min_ST (choice of ST sample to subtract unclear) AND in all tested leads except aVR and V1: (min_ST > -100 uV OR T >= 0 uV OR T' >= 0 uV). PCARD: PO+PCARD passed AND >= 5 leads with min_ST >= 90 uV in {I,II,aVF} or >= 110 uV in V2..V6 (p. 139 prints a voltage unit on the count).",
-        'modifiers_or_effects': 'SERYR1, SERYR2, REPOL, PO+PCARD suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_STELIN',
-        'section': 'Pediatric Contour: ST Elevation (Descriptive Injury-Like)',
-        'scope': 'pediatric',
-        'codes': (1083, 1451, 1452, 1453, 1456, 1458),
-        'statement_template': 'ST elevation in [anterior / lateral / inferior / anterolateral / inferolateral] leads',
-        'skip_if': 'Pediatric ST-elev skip OR any pericarditis passed.',
-        'criteria': "Adult Injury Tests 1-6 with these differences: if age < 12 years skip V1-V3 (Test 1 still specifies 12 leads, unresolved). ST_LIMIT = 100 uV for frontal leads or V5/V6 with R-S > 0, else 200 uV. Test 3 uses 120..130 ms for the > 15% ratio branch. For QRS < 120 ms require elevation and nonzero balance without the extra adult min_ST thresholds. If Test 1 fails and Test 2 passes, set injury_flag for precordial elevation > 300 uV, frontal > 200 uV, min_ST > T/2, (T' < -150 uV & |T'| > T/8), or T < 0. Test 5 counts min(STJ,STM) < -100, -50 and 0 uV, with no explicit aVR/V1 exclusion. Test 6 emits SERYR1 if Test 5 fails & injury_flag & no MI & QRSV & NOT LVHR. No pediatric QRSV rule is given. For ST elevation and a positive injury test, emit STELIN (1083) + lead group: ANT (V2-V4), LAT (I,aVL,V5,V6), INF (II,aVF), ANTLAT (Ant+Lat), IFLAT (Inf+Lat). If Ant+Lat+Inf -> ANTLAT + INF.",
-    },
-    {
-        'id': 'PED_ST_DEP',
-        'section': 'Pediatric Contour: ST Depression',
-        'scope': 'pediatric',
-        'codes': (1001, 1002, 900, 1024, 1082, 1450, 1451, 1452, 1453, 1455, 1456, 1458),
-        'statement_template': 'Junctional ST depression / NST / ST depression consider subendocardial injury / ST depression in <lead group>',
-        'skip_if': 'WPW, DXTRO, LBBB, RBBB, QRS_dur > 100 ms, LVH2REP, RVH2REP, or BIVH+2ST (p. 115). See p. 142 for the acute MI/injury exclusion.',
-        'criteria': 'Skip V1-V3 if age < 12 years. For acute MI/injury in the relevant region (precordial with anterior/septal MI or anterior injury, lateral or inferior with corresponding MI or injury), skip if largest positive min(STJ,STM) > smallest |max(STJ,STM,STE)| among leads except aVR with max < -100 uV. Skip JSTN, JST and both NST tests if NST(elev). Skip JSTN, JST and the first NST test if BRUG1. Skip JSTN if acute MI or injury. JSTN (1001): >=2 leads (excl. aVR) STJ < -100 & STE > 0. JST (1002): >=2 leads (excl. aVR) STJ < -100 & STE > 0.5*STJ (skip if MI). NST (900): use adult NST depression measurements with pediatric skips. Test 1 uses {I,II,aVL,V4..V6} for its first branch and {I,II,aVL,V1..V6} for the HR/PR branch. Suppress if MI. STDEP2 (1024): >=2 of {I,II,aVL,aVF,V2..V6} STJ & STM < -100 uV (skip V2-V4 if RBBB); suppresses NST. STDPIN (1082) + lead group: SEP (V1/V2 STJ&STM < -200, no SMI/PMI), ANT (V3/V4 < -200, no AMI/PMI/LVHR), LAT (unresolved: p. 144 prints STJ & STM < 200 uV in V5 or V6 AND < 100 uV in I or aVL, possibly missing minus signs, no LMI/LVHR; suppressed if IMI & STJ(III)>100), INF (II/aVF < -100, no IMI/LVHR). Combines: Ant+Lat (no Sep)->ANTLAT, Inf+Lat (no Sep/Ant)->IFLAT, Sep+Ant->ANTSEP; suppresses NST & JSTN/JST.',
-        'modifiers_or_effects': 'JSTN and JST suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_T_WAVE',
-        'section': 'Pediatric Contour: T Wave',
-        'scope': 'pediatric',
-        'codes': (1142, 1140, 1182, 1452, 1453, 1458, 1100, 1141),
-        'statement_template': 'Abnormal QRS-T angle / NT / [ST &] T wave inversion in [lateral/inferior/inferolateral] leads / NSTT',
-        'skip_if': 'See global skip above.',
-        'criteria': "Global skip: WPW, DXTRO, LVH+2ST, complete RBBB, complete LBBB. Leads V1-V4 skipped for age < 16 (normal juvenile T-wave inversion). QRST (1142; skip if MI/RBBB/BRUG1 or another T abnormality is stated, p. 121): ((QRS_axis - T_axis) >= 60 deg [underlined '>'] & T_axis < 0) OR ((QRS_axis - T_axis) < -60 deg & T_axis > 90). NT (1140; skip if MI/RBBB/BRUG1): limit = QRS_balance/20 + 25 uV if positive else 25 uV [inferred, p. 145 prints 25 mV]; lead passes if special_T < limit & (special_T < 0 or T < 200 uV); test V3-V6 (+V2 if V3 passed) & I,II,aVL (skip V1-V4 for age<16; skip I/II/aVL if special_T>150; skip aVL if balance<0 or balance-special_T<0); emit if >2 leads pass. TINVIN (1182) + LAT (1452): LMI failed & >=2 of {I,aVL,V5,V6} (skip aVL if balance<0) with special_T < -100 uV. TINVIN (1182) + INF (1453): IMI failed & (II or positive-QRS aVF) with special_T < -100 uV (overview p. 120 also skips inferior if RVH+WSTR). TINVIN (1182) + IFLAT (1458): both INF and LAT T-wave inversion passed. Prefix ST& (1100) if NST passed simultaneously; suppresses SERYR2, REPOL, NST, JSTN, JST, NT, QRST, STDEP2. NSTT (1141): all T-wave inversion, PCARD, and ST-dep tests failed & NST & NT passed; suppresses NST, JSTN, JST, NT, QRST, STDEP2.",
-        'modifiers_or_effects': 'QRST suppressed when Hi-Spec screening is ON.',
-    },
-    {
-        'id': 'PED_LNGQT',
-        'section': 'Pediatric Contour: QT Abnormalities',
-        'scope': 'pediatric',
-        'codes': (1143, 1694, 1139),
-        'statement_template': '[Borderline] Prolonged QT [, may be secondary to QRS abnormality]',
-        'skip_if': 'WPW (p. 146 conflicts with p. 122) OR IVCB OR RBBB OR LBBB OR QRS_dur > 120 ms OR T_offset_confidence == 0.',
-        'criteria': "max_HR = max(1.2 * upper_hr_bpm(age), 180) bpm. QTc_threshold = 460 ms (exception: 500 ms if using Bazett [default] AND vent_rate > upper_hr_bpm(age)). Passes if vent_rate <= max_HR (underlined '<') AND QTc >= QTc_threshold (underlined '>'). If QTc < 480 ms -> Borderline Prolonged QT (BO 1694 + LNGQT 1143); if QTc >= 480 ms -> Prolonged QT (1143). If any of {LVH, RVH, BIVH, IVCD, IRBBB, ILBBB} cited -> append SNDQA (1139) ', may be secondary to QRS abnormality' and suppress REPOL and SERYR2.",
-    },
-    {
-        'id': 'CRIT_HEADER',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1340,),
-        'statement_template': '*** Critical Test Result: <triggered items>',
-        'criteria': 'Inserted as first line of 12SL interpretation whenever >= 1 enabled Critical Value notification triggers.',
-    },
-    {
-        'id': 'CRIT_HIHR',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1342,),
-        'statement_template': 'High HR',
-        'criteria': "Adult/unknown age: Adult High HR enabled AND vent_rate >= adult_high_hr_threshold (underlined '>' on p. 176). Pediatric (age < 16): Pediatric High HR enabled AND vent_rate >= max(ped_high_hr_threshold, upper_hr_bpm(age)) (underlined '>').",
-    },
-    {
-        'id': 'CRIT_LOHR',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1343,),
-        'statement_template': 'Low HR',
-        'criteria': "High HR notification NOT generated AND (Adult/unknown: Adult Low HR enabled & vent_rate <= adult_low_hr_threshold [underlined '<' on p. 177]; Pediatric: Pediatric Low HR enabled & vent_rate <= min(ped_low_hr_threshold, lower_hr_bpm(age)) [underlined '<']).",
-    },
-    {
-        'id': 'CRIT_LQT',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1346,),
-        'statement_template': 'Long QTc',
-        'criteria': "Long QTc enabled AND NOT LBBB AND NOT RBBB AND NOT ventricular pacing AND QRS_dur <= 140 ms (underlined '<') AND vent_rate <= 140 bpm (underlined '<') AND QTc >= long_qtc_threshold (underlined '>'). Uses same QTc formula as LNGQT (default Bazett).",
-    },
-    {
-        'id': 'CRIT_ARRHY',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1363,),
-        'statement_template': 'Arrhythmia',
-        'criteria': "Arrhythmia notification enabled AND any of: (1) 12SL statement 'Idioventricular rhythm' ($SIVR 238); (2) RR pause > 2500 ms; (3) >= 3 consecutive PVCs (VT > 2; manual typo omits '3'); (4) probable ventricular tachycardia.",
-    },
-    {
-        'id': 'CRIT_AVB',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1362,),
-        'statement_template': 'AV Block',
-        'criteria': 'AV Block notification enabled AND any of {MBZI (103), MBZII (104), SAV (105), CHB (106), AVDIS (108)} in 12SL interpretation.',
-    },
-    {
-        'id': 'CRIT_ACS',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1361,),
-        'statement_template': 'ACS / Ischemia',
-        'criteria': 'ACS/Ischemia notification enabled AND ACS Tool enabled AND either LBBBACS (826) or AIS (828) in 12SL interpretation.',
-    },
-    {
-        'id': 'CRIT_STEMI',
-        'section': 'Critical Values',
-        'scope': 'critical',
-        'codes': (1360,),
-        'statement_template': 'STEMI',
-        'criteria': 'STEMI notification enabled AND either STEMI (821) or LBBBAMI (827; requires ACS option) in 12SL interpretation.',
-    },
-    {
         'id': 'SYS_CONNECTORS',
         'section': 'Statement Composition Tokens',
-        'scope': 'both',
         'codes': (177, 178, 179, 1665, 1666, 1683),
         'statement_template': 'with / or / and / ( / ) / ,',
         'criteria': "Grammatical connectors and punctuation tokens used to assemble composite 12SL statements (e.g., LVH parenthetical test names '(R in aVL, Sokolow-Lyon)', compound rhythm modifiers).",
@@ -1997,7 +1305,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'RHY_UNSPECIFIED_MODS',
         'section': 'Rhythm Modifier: Undocumented Thresholds in Manual',
-        'scope': 'both',
         'codes': (32, 246, 247),
         'statement_template': 'blocked / aberrant conduction / sinus/atrial capture',
         'criteria': "Active 12SL codes in Appendix B without explicit numeric criteria printed in the v23 Physician's Guide criteria section. Used in composite rhythm statements such as '[and/with] possible premature atrial complexes with aberrant conduction' (PO+PAC+$SWITH+$SABCOND; suppressed in Hi-Spec screening, p. 148), blocked PACs (BLKED), and capture beats ($SCAPTUR).",
@@ -2006,7 +1313,6 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'CONTOUR_BRUG23_UNSPECIFIED',
         'section': 'Adult/Pediatric Contour: Brugada Types 2 & 3 (Undocumented in Manual)',
-        'scope': 'both',
         'codes': (436, 437),
         'statement_template': 'Brugada pattern, type 2 / Brugada pattern, type 3',
         'criteria': "Listed as active 12SL codes in Appendix B (class A), but v23 Physician's Guide criteria (pp. 70-71, 125-126) only document numeric thresholds for Brugada type 1 (435 BRUG1).",
@@ -2014,22 +1320,11 @@ RULES: tuple[dict[str, Any], ...] = (
     {
         'id': 'CONTOUR_COMPOSITION_REPOL',
         'section': 'Contour: Repolarization / LVH Composition Tokens',
-        'scope': 'both',
-        'codes': (532, 1138, 1459),
-        'statement_template': 'Cornell Voltage / ST abnormality and / reciprocal',
-        'criteria': 'CORNVOLT (532): parenthetical LVH voltage label (Cornell Voltage = max_S(V3) + max_R(aVL), p. 77; 12SL v23 uses Cornell Product 533). STABAND (1138): prefix connector combining ST abnormality with a following statement. RECP (1459): modifier for reciprocal ST changes (e.g. ACS Tool supporting-reason text, p. 167). No separate numeric thresholds beyond parent rules.',
+        'codes': (532, 1138),
+        'statement_template': 'Cornell Voltage / ST abnormality and',
+        'criteria': 'CORNVOLT (532): parenthetical LVH voltage label (Cornell Voltage = max_S(V3) + max_R(aVL); v23 uses Cornell Product 533). STABAND (1138): prefix connector combining ST abnormality with a following statement.',
     },
 )
 
 ACTIVE_12SL_CODES: frozenset[int] = frozenset(STATEMENTS)
 RULES_BY_ID: dict[str, dict[str, Any]] = {rule['id']: rule for rule in RULES}
-
-
-def get_pediatric_table(age_days: float) -> dict[str, Any]:
-    """Return the Appendix C Davignon pediatric table for a patient age in days."""
-    if age_days < 0:
-        raise ValueError(f'age_days must be non-negative, got {age_days}')
-    for table in PEDIATRIC_TABLES:
-        if table['min_age_days_inclusive'] <= age_days < table['max_age_days_exclusive']:
-            return table
-    raise ValueError(f'age_days={age_days} is outside pediatric range (< 16 years / 5840 days)')

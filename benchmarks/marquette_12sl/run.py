@@ -19,8 +19,16 @@ from toolbox.registry import Toolbox, add_arguments as add_tool_arguments
 
 from ..plot import ecg_png
 from .config import parse_args, save_settings
-from .data import append, iter_responses, load_cases, load_record, prepare_ecg
-from .prompts import TASK_PROMPT, build_task_query
+from .data import (
+    STATEMENTS_CLOSE,
+    STATEMENTS_OPEN,
+    append,
+    iter_responses,
+    load_cases,
+    load_record,
+    prepare_ecg,
+)
+from .prompts import OUTPUT_FORMAT_PROMPT, TASK_PROMPT, build_task_query
 
 console = Console(highlight=False)
 PARADIGMS = ("codeact", "freeform")
@@ -44,14 +52,14 @@ FREEFORM_RULES_FORMAT = (
     "marquette_12sl_rules.py: Python module in the workspace containing UNITS, MEASUREMENTS, "
     "EXECUTION_ORDER, RHYTHM_MODIFIER_MAP, CLASSIFICATION_RULES, STATEMENTS, and RULES."
 )
-INSTRUCTION = """You are a cardiac electrophysiologist. Interpret the ECG according to GE Marquette 12SL criteria and output only the final list of 12SL statements.
+INSTRUCTION = """You are a cardiac electrophysiologist. Interpret the ECG according to GE Marquette 12SL criteria.
 
 ECG: record.mat with all 12 leads. The file contains waveforms, not findings.
 {tool_instruction}
 
 {tool_prompts}
 
-End your final answer with <done/>.
+Put your final 12SL statement list inside {statements_open}...{statements_close} and end with <done/>.
 
 User: {query}"""
 FREEFORM_GUIDANCE = (
@@ -67,6 +75,8 @@ def instruction(tools, query, *, paradigm="codeact"):
             query=query,
             tool_instruction=FREEFORM_GUIDANCE,
             tool_prompts=f"{RECORD_FORMAT}\n{FREEFORM_RULES_FORMAT}",
+            statements_open=STATEMENTS_OPEN,
+            statements_close=STATEMENTS_CLOSE,
         )
     guidance = (
         "Before deciding, analyze record.mat and run the appropriate tools in Python, printing your results."
@@ -78,6 +88,8 @@ def instruction(tools, query, *, paradigm="codeact"):
         query=query,
         tool_instruction=guidance,
         tool_prompts=tool_prompts,
+        statements_open=STATEMENTS_OPEN,
+        statements_close=STATEMENTS_CLOSE,
     )
 
 
@@ -252,6 +264,7 @@ def main():
         temperature=0.0,
         instruction=instruction(tools, "{query}", paradigm=args.paradigm),
         task_prompt=TASK_PROMPT,
+        output_format_prompt=OUTPUT_FORMAT_PROMPT,
     )
     if args.ecg_image:
         settings["image_prompt"] = IMAGE_PROMPT

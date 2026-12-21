@@ -1,0 +1,23 @@
+{
+  "dataset": "agh",
+  "split": "both",
+  "run": {
+    "paradigm": "codeact",
+    "tools": [
+      "marquette_dsp",
+      "marquette_rhythm",
+      "marquette_conduction",
+      "marquette_hypertrophy",
+      "marquette_infarction_repol",
+      "marquette_validate",
+      "rules_12sl"
+    ],
+    "marquette_delineator": "neurokit",
+    "ecg_image": true,
+    "output": "benchmark-results/marquette-12sl/codeact-rules-only-neurokit/responses.jsonl"
+  },
+  "score": {
+    "responses": "benchmark-results/marquette-12sl/codeact-rules-only-neurokit/responses.jsonl",
+    "output": "benchmark-results/marquette-12sl/codeact-rules-only-neurokit/scores.jsonl"
+  }
+}

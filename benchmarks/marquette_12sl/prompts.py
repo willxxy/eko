@@ -13,19 +13,33 @@ from toolbox.marquette_12sl.rules import (
     STATEMENTS,
 )
 
+from .data import STATEMENTS_CLOSE, STATEMENTS_OPEN
+
 TASK_PROMPT = (
     "Interpret this adult ECG and determine the complete GE Marquette 12SL statement list.\n"
     "Follow the execution order below: predominant rhythm -> allowed rhythm modifiers -> "
     "adult contour findings (steps 1-13) -> suppressions -> overall ECG classification.\n"
     "Use the available Marquette 12SL measurement, domain-check, and rule-lookup tools alongside "
     "the 12-lead ECG waveform/image. Verify borderline rule triggers against the actual trace "
-    "before accepting or overriding them.\n"
-    "Output ONLY the final list of GE Marquette 12SL statements in execution order, one statement per line, "
-    "using exact wording from the allowed statements below (combining modifiers/connectors where appropriate, "
-    "e.g. 'Sinus rhythm with 1st degree AV block', 'Possible Inferior infarct, age undetermined', or "
-    "'Left ventricular hypertrophy (R in aVL)').\n"
-    "Include the overall ECG classification statement last. Do not include explanations, reasoning, "
-    "bullet markers, numbering, or extra text in your final answer."
+    "before accepting or overriding them."
+)
+
+OUTPUT_FORMAT_PROMPT = (
+    "## Output Format\n"
+    f"Wrap ONLY the final GE Marquette 12SL statements in {STATEMENTS_OPEN} and {STATEMENTS_CLOSE} "
+    "immediately before <done/>, one statement per line in execution order, with the overall ECG "
+    "classification last.\n"
+    "Use exact wording from the allowed statements above (combining modifiers/connectors where "
+    "appropriate, e.g. 'Sinus rhythm with 1st degree AV block', 'Possible Inferior infarct, age "
+    "undetermined', or 'Left ventricular hypertrophy (R in aVL)').\n"
+    f"Do not include explanations, bullet markers, numbering, or extra text inside "
+    f"{STATEMENTS_OPEN}...{STATEMENTS_CLOSE}.\n"
+    "Example:\n"
+    f"{STATEMENTS_OPEN}\n"
+    "Normal sinus rhythm\n"
+    "Normal ECG\n"
+    f"{STATEMENTS_CLOSE}\n"
+    "<done/>"
 )
 
 
@@ -67,5 +81,10 @@ def format_statement_vocabulary() -> str:
 
 @lru_cache(maxsize=1)
 def build_task_query() -> str:
-    """Assemble the single-turn interpretation prompt with MUSE flow and allowed statements."""
-    return f"{TASK_PROMPT}\n\n{format_execution_flow()}\n\n{format_statement_vocabulary()}"
+    """Assemble the single-turn interpretation prompt with MUSE flow, vocabulary, and output format."""
+    return (
+        f"{TASK_PROMPT}\n\n"
+        f"{format_execution_flow()}\n\n"
+        f"{format_statement_vocabulary()}\n\n"
+        f"{OUTPUT_FORMAT_PROMPT}"
+    )

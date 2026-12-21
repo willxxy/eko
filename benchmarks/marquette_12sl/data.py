@@ -35,6 +35,13 @@ TARGET_SAMPLE_RATE = 500
 SEGMENT_SECONDS = 10
 TARGET_SAMPLES = TARGET_SAMPLE_RATE * SEGMENT_SECONDS
 
+STATEMENTS_OPEN = "<statements>"
+STATEMENTS_CLOSE = "</statements>"
+_STATEMENTS_BLOCK_RE = re.compile(
+    rf"{re.escape(STATEMENTS_OPEN)}(.*?){re.escape(STATEMENTS_CLOSE)}",
+    re.DOTALL | re.IGNORECASE,
+)
+
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([,)])")
 _SPACE_AFTER_LPAREN_RE = re.compile(r"\(\s+")
 _SEGMENT_SUFFIX_RE = re.compile(r"_(\d+)$")
@@ -273,13 +280,20 @@ def parse_statement_list(lines: Sequence[str]) -> dict[str, Any]:
     }
 
 
+def _extract_statements_block(text: str) -> str:
+    """Return the last <statements>...</statements> block when present, else the full text."""
+    matches = _STATEMENTS_BLOCK_RE.findall(text)
+    return matches[-1] if matches else text
+
+
 def parse_response(text: str) -> dict[str, Any]:
     """Validate the submitted list without substituting the tool's computed class."""
     from eko import DONE_MARKER
     from toolbox.marquette_12sl.checks import validate_12sl_statements
 
     cleaned = text.rstrip().removesuffix(DONE_MARKER).strip()
-    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    block = _extract_statements_block(cleaned)
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
     result = parse_statement_list(lines)
     checked = validate_12sl_statements(lines)
     if not lines or parse_12sl(lines[-1]) != (result["classification"],):

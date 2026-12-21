@@ -65,6 +65,14 @@ def _ectopy_prefix(count: int, consecutive: bool) -> str:
     return f"{freq} and consecutive" if consecutive else freq
 
 
+def _compact_check(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep only active flags in public tool output to avoid False-flag bloat."""
+    out = dict(result)
+    if "flags" in out:
+        out["flags"] = [name for name, active in out["flags"].items() if active]
+    return out
+
+
 # ── 1. Rhythm & Rhythm Modifiers ─────────────────────────────────────────────
 
 def _eval_rhythm(analysis: dict[str, Any]) -> dict[str, Any]:
@@ -269,7 +277,7 @@ def _eval_rhythm(analysis: dict[str, Any]) -> dict[str, Any]:
 
 def check_rhythm_12sl(ecg_path: str) -> dict[str, Any]:
     """Evaluate GE Marquette 12SL predominant rhythm and rhythm-modifier rules."""
-    return _eval_rhythm(analyze_ecg_12sl(ecg_path))
+    return _compact_check(_eval_rhythm(analyze_ecg_12sl(ecg_path)))
 
 
 # ── 2. Conduction, Axis, Atrial Enlargement, Low Voltage, PULD, Brugada ──────
@@ -626,7 +634,7 @@ def check_conduction_axis_12sl(ecg_path: str) -> dict[str, Any]:
     """Evaluate GE 12SL Adult Contour steps 1-6 (ARM, AE, axis, low voltage, PULD, Brugada, conduction)."""
     analysis = analyze_ecg_12sl(ecg_path)
     rhythm = _eval_rhythm(analysis)
-    return _eval_conduction_axis(analysis, rhythm)
+    return _compact_check(_eval_conduction_axis(analysis, rhythm))
 
 
 # ── 3. Ventricular Hypertrophy (RVH, LVH, BIVH) ──────────────────────────────
@@ -842,7 +850,7 @@ def check_hypertrophy_12sl(ecg_path: str) -> dict[str, Any]:
     analysis = analyze_ecg_12sl(ecg_path)
     rhythm = _eval_rhythm(analysis)
     cond = _eval_conduction_axis(analysis, rhythm)
-    return _eval_hypertrophy(analysis, cond)
+    return _compact_check(_eval_hypertrophy(analysis, cond))
 
 
 # ── 4. Infarction, ST Elevation/Depression, T Wave, QT, STEMI/CRVI ──────────

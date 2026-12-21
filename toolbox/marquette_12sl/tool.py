@@ -133,7 +133,7 @@ TOOL = MarquetteRulesTool(
         "marquette_12sl/lookup.py",
         "marquette_12sl/rules.py",
     ),
-    prompt="""To look up exact GE Marquette 12SL criteria, suppressions, and measurement conventions:
+    prompt="""Look up 12SL criteria/wording (`section=`, `rule_ids=`, `query=`, or no args for index):
 ```python-run
 from toolbox.marquette_12sl import lookup_12sl_rules
 print(lookup_12sl_rules(section='Conduction Defects'))
@@ -145,10 +145,10 @@ print(lookup_12sl_rules(section='Conduction Defects'))
 
 MARQUETTE_DSP = MarquetteDSPTool(
     files=("record.py", "leads.py", "marquette_12sl/__init__.py", "marquette_12sl/dsp.py"),
-    prompt="""To compute 12-lead Marquette 12SL global intervals, frontal axes, and per-lead Measurement Matrix (uV, ms, uV*ms):
+    prompt="""12SL intervals, axes, and per-lead measurements (uV, ms, uV*ms):
 ```python-run
 from toolbox.marquette_12sl import measure_12sl
-print(measure_12sl('record.mat'))  # optional: leads=['V1', 'V2']
+print(measure_12sl('record.mat', leads=['II', 'V1']))  # omit leads for all 12
 ```""",
     module="marquette_12sl.dsp",
     func_name="measure_12sl",
@@ -158,7 +158,7 @@ print(measure_12sl('record.mat'))  # optional: leads=['V1', 'V2']
 
 MARQUETTE_RHYTHM = MarquetteFunctionTool(
     files=_CORE_FILES,
-    prompt="""To run GE 12SL rhythm analysis (beat clustering, RR regularity, flutter/AFib spectrum, rhythm & modifier rules):
+    prompt="""12SL rhythm & modifiers:
 ```python-run
 from toolbox.marquette_12sl import check_rhythm_12sl
 print(check_rhythm_12sl('record.mat'))
@@ -171,7 +171,7 @@ print(check_rhythm_12sl('record.mat'))
 
 MARQUETTE_CONDUCTION = MarquetteFunctionTool(
     files=_CORE_FILES,
-    prompt="""To evaluate Adult Contour steps 1-6 (arm reversal, atrial enlargement, axis, low voltage/PULD, Brugada, conduction blocks):
+    prompt="""12SL steps 1-6 (ARM, atrial enlargement, axis, low voltage/PULD, Brugada, conduction):
 ```python-run
 from toolbox.marquette_12sl import check_conduction_axis_12sl
 print(check_conduction_axis_12sl('record.mat'))
@@ -184,7 +184,7 @@ print(check_conduction_axis_12sl('record.mat'))
 
 MARQUETTE_HYPERTROPHY = MarquetteFunctionTool(
     files=_CORE_FILES,
-    prompt="""To evaluate Adult Contour step 7 (RVH, LVH voltage/Romhilt-Estes/wide-QRS/strain metrics, BIVH):
+    prompt="""12SL step 7 (RVH, LVH, BIVH):
 ```python-run
 from toolbox.marquette_12sl import check_hypertrophy_12sl
 print(check_hypertrophy_12sl('record.mat'))
@@ -197,7 +197,7 @@ print(check_hypertrophy_12sl('record.mat'))
 
 MARQUETTE_INFARCTION_REPOL = MarquetteFunctionTool(
     files=_CORE_FILES,
-    prompt="""To evaluate Adult Contour steps 8-13 (infarction, ST elevation/injury/pericarditis, ST depression, T-wave ischemia/NSTT, QT, STEMI):
+    prompt="""12SL steps 8-13 (infarction, ST elevation/depression, T wave, QT, STEMI):
 ```python-run
 from toolbox.marquette_12sl import check_infarction_repol_12sl
 print(check_infarction_repol_12sl('record.mat'))
@@ -210,7 +210,7 @@ print(check_infarction_repol_12sl('record.mat'))
 
 MARQUETTE_VALIDATE = MarquetteValidateTool(
     files=_CORE_FILES,
-    prompt="""To verify exact 12SL statement wording, check suppression conflicts, and compute the overall ECG classification:
+    prompt="""Validate 12SL wording, order, suppressions, and overall classification:
 ```python-run
 from toolbox.marquette_12sl import validate_12sl_statements
 print(validate_12sl_statements(['Normal sinus rhythm']))

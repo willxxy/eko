@@ -19,16 +19,8 @@ from toolbox.registry import Toolbox, add_arguments as add_tool_arguments
 
 from ..plot import ecg_png
 from .config import parse_args, save_settings
-from .data import (
-    STATEMENTS_CLOSE,
-    STATEMENTS_OPEN,
-    append,
-    iter_responses,
-    load_cases,
-    load_record,
-    prepare_ecg,
-)
-from .prompts import OUTPUT_FORMAT_PROMPT, TASK_PROMPT, build_task_query
+from .data import append, iter_responses, load_cases, load_record, prepare_ecg
+from .prompts import TASK_PROMPT, build_task_query
 
 console = Console(highlight=False)
 PARADIGMS = ("codeact", "freeform")
@@ -59,9 +51,12 @@ ECG: record.mat with all 12 leads. The file contains waveforms, not findings.
 
 {tool_prompts}
 
-Put your final 12SL statement list inside {statements_open}...{statements_close} and end with <done/>.
-
 User: {query}"""
+CODEACT_GUIDANCE = (
+    "Run the available domain checks together in one Python block first (call measure_12sl on specific leads "
+    "only if needed), check any clear conflict against the waveform/image, validate your final list, and finish. "
+    "Use lookup_12sl_rules for exact criteria or wording; do not inspect toolbox source files."
+)
 FREEFORM_GUIDANCE = (
     "Write and run Python code to analyze record.mat and consult marquette_12sl_rules.py "
     "before deciding, and print your results before answering."
@@ -75,11 +70,9 @@ def instruction(tools, query, *, paradigm="codeact"):
             query=query,
             tool_instruction=FREEFORM_GUIDANCE,
             tool_prompts=f"{RECORD_FORMAT}\n{FREEFORM_RULES_FORMAT}",
-            statements_open=STATEMENTS_OPEN,
-            statements_close=STATEMENTS_CLOSE,
         )
     guidance = (
-        "Before deciding, analyze record.mat and run the appropriate tools in Python, printing your results."
+        CODEACT_GUIDANCE
         if tools.prompt
         else "Analyze record.mat in Python (and/or inspect the plotted ECG) before deciding."
     )
@@ -88,8 +81,6 @@ def instruction(tools, query, *, paradigm="codeact"):
         query=query,
         tool_instruction=guidance,
         tool_prompts=tool_prompts,
-        statements_open=STATEMENTS_OPEN,
-        statements_close=STATEMENTS_CLOSE,
     )
 
 
@@ -224,7 +215,7 @@ def main():
     parser.add_argument("--provider", choices=("sglang", "openrouter", "huggingface"), default="sglang")
     parser.add_argument("--model", required=True)
     parser.add_argument("--sglang-url")
-    parser.add_argument("--max-tokens", type=int, default=4096, help="Output tokens per model step")
+    parser.add_argument("--max-tokens", type=int, default=8192, help="Output tokens per model step")
     parser.add_argument("--paradigm", choices=PARADIGMS, default="codeact")
     add_tool_arguments(parser)
     parser.set_defaults(delineator="runet", marquette_delineator="marquette", classifier="w2v")
@@ -264,7 +255,6 @@ def main():
         temperature=0.0,
         instruction=instruction(tools, "{query}", paradigm=args.paradigm),
         task_prompt=TASK_PROMPT,
-        output_format_prompt=OUTPUT_FORMAT_PROMPT,
     )
     if args.ecg_image:
         settings["image_prompt"] = IMAGE_PROMPT

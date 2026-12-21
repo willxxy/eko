@@ -38,7 +38,7 @@ TRIE_END = ""
 SERIAL_CODES: frozenset[int] = frozenset(
     code
     for code, stmt in STATEMENTS.items()
-    if stmt["category"] == "Serial Comparison" or stmt["hookup_advisor"]
+    if stmt["category"] == "Serial Comparison" or stmt.get("hookup_advisor")
 )
 
 # Runtime-parameterized MUSE serial lines (dates, rate deltas, unconfirmed/previous-ECG notices).
@@ -78,7 +78,7 @@ def _is_dp_eligible(code: int) -> bool:
     text = stmt["text"]
     if text == ".":
         return False
-    return not (stmt["hookup_advisor"] and len(text) == 1 and text.isalpha())
+    return not (stmt.get("hookup_advisor") and len(text) == 1 and text.isalpha())
 
 
 EXACT_ACTIVE: dict[tuple[str, ...], int] = {

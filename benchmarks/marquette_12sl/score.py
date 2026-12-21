@@ -245,10 +245,50 @@ def _print_group(label: str, group: dict) -> None:
         )
 
 
+def _fmt_pct(ci: dict | None) -> str:
+    if not ci or ci["rate"] is None:
+        return "  n/a"
+    return f"{100.0 * ci['rate']:5.1f}%"
+
+
+def _print_statement_focus(group: dict, statement: str) -> None:
+    needle = statement.casefold()
+    pairs = ("agent_vs_physician", "software_vs_physician", "agent_vs_software")
+    all_stmts = sorted(
+        {
+            stmt
+            for pair_key in pairs
+            for stmt in (group[pair_key].get("per_statement") or {})
+        }
+    )
+    exact = [stmt for stmt in all_stmts if stmt.casefold() == needle]
+    if not exact:
+        console.print(f"statement ({statement!r}): 0 exact occurrences", style="bold", markup=False)
+        hints = [stmt for stmt in all_stmts if needle in stmt.casefold()][:10]
+        if hints:
+            console.print("  Closest exact statements:", markup=False)
+            for stmt in hints:
+                console.print(f"    {stmt}", markup=False)
+        return
+    stmt = exact[0]
+    console.print(f"statement: {stmt}", style="bold", markup=False)
+    for pair_key in pairs:
+        stats = (group[pair_key].get("per_statement") or {}).get(stmt)
+        if not stats:
+            continue
+        console.print(
+            f"  {pair_key:<22} TP={stats['retained']:<5} Miss={stats['added']:<5} Extra={stats['deleted']:<5} "
+            f"Edit={_fmt_pct(stats['edit_rate'])} PPV={_fmt_pct(stats['ppv'])} "
+            f"Sens={_fmt_pct(stats['sensitivity'])} Spec={_fmt_pct(stats['specificity'])}",
+            markup=False,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--responses", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--statement", help="Optional exact canonical statement to print per-statement stats")
     args = parse_args(parser, "score")
 
     # Keep latest attempt per case_id if failed ECGs were retried.
@@ -279,6 +319,8 @@ def main() -> None:
     _print_group("overall", report["overall"])
     for group_name, group in by_software_change.items():
         _print_group(f"software_{group_name}", group)
+    if args.statement:
+        _print_statement_focus(report["overall"], args.statement)
     console.print(f"Summary: {path}", markup=False)
 
 

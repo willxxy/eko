@@ -16,8 +16,10 @@ from toolbox.marquette_12sl.rules import (
 TASK_PROMPT = (
     "Interpret this adult ECG and determine the complete GE Marquette 12SL statement list.\n"
     "Follow the execution order below: predominant rhythm -> allowed rhythm modifiers -> "
-    "adult contour findings (steps 1-14) -> suppressions -> overall ECG classification.\n"
-    "Consult the 12SL rules reference and analyze the ECG waveform in Python to verify exact criteria.\n"
+    "adult contour findings (steps 1-13) -> suppressions -> overall ECG classification.\n"
+    "Use the available Marquette 12SL measurement, domain-check, and rule-lookup tools alongside "
+    "the 12-lead ECG waveform/image. Verify borderline rule triggers against the actual trace "
+    "before accepting or overriding them.\n"
     "Output ONLY the final list of GE Marquette 12SL statements in execution order, one statement per line, "
     "using exact wording from the allowed statements below (combining modifiers/connectors where appropriate, "
     "e.g. 'Sinus rhythm with 1st degree AV block', 'Possible Inferior infarct, age undetermined', or "

@@ -5,7 +5,6 @@ from __future__ import annotations
 from base64 import b64decode
 from collections.abc import Sequence
 from fractions import Fraction
-from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -19,7 +18,8 @@ import numpy as np
 from toolbox.marquette_12sl.rules import (
     CLASSIFICATION_STATEMENTS,
     CONNECTOR_TOKENS,
-    STATEMENTS,
+    normalize,
+    parse_12sl,
 )
 
 SOFTWARE_KEYS: dict[str, str] = {
@@ -35,13 +35,9 @@ TARGET_SAMPLE_RATE = 500
 SEGMENT_SECONDS = 10
 TARGET_SAMPLES = TARGET_SAMPLE_RATE * SEGMENT_SECONDS
 
-_PUNCT_SPLIT_RE = re.compile(r"([,()])")
-_HYPHEN_SPACE_RE = re.compile(r"(?<=\w)-\s+(?=\w)")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([,)])")
 _SPACE_AFTER_LPAREN_RE = re.compile(r"\(\s+")
 _SEGMENT_SUFFIX_RE = re.compile(r"_(\d+)$")
-_LIST_PREFIX_RE = re.compile(r"^(?:[-•]\s+|\d+[.)]\s+)")
-_TRIE_END = ""
 
 _UNIT_SCALE_TO_MV: dict[str, float] = {
     "mv": 1.0,
@@ -120,8 +116,6 @@ _HOOKUP_EXACT: frozenset[str] = frozenset(
     }
 )
 
-_ALL_TOKENS: tuple[str, ...] = (*STATEMENTS, *sorted(CONNECTOR_TOKENS))
-
 _PREFIX_TOKENS: frozenset[str] = frozenset(
     {
         "Accelerated",
@@ -155,75 +149,9 @@ _LVH_CRITERIA_TOKENS: frozenset[str] = frozenset(
 )
 
 
-def normalize(text: str) -> tuple[str, ...]:
-    """Casefold, fix stray spaces after hyphens (e.g. 'pre- excitation'), and isolate commas/parens."""
-    cleaned = _HYPHEN_SPACE_RE.sub("-", text.casefold())
-    return tuple(_PUNCT_SPLIT_RE.sub(r" \1 ", cleaned).split())
-
-
-def _build_trie() -> dict[str, Any]:
-    root: dict[str, Any] = {}
-    for token in _ALL_TOKENS:
-        lexemes = normalize(token)
-        if not lexemes:
-            continue
-        node = root
-        for lex in lexemes:
-            node = node.setdefault(lex, {})
-        node.setdefault(_TRIE_END, token)
-    return root
-
-
-_EXACT_TOKENS: dict[tuple[str, ...], str] = {normalize(token): token for token in _ALL_TOKENS}
-_TOKEN_TRIE = _build_trie()
 _CLASSIFICATION_LEXEMES: frozenset[tuple[str, ...]] = frozenset(
     normalize(text) for text in CLASSIFICATION_STATEMENTS
 )
-
-
-@lru_cache(maxsize=65_536)
-def _parse_lexemes(lexemes: tuple[str, ...]) -> tuple[str, ...] | None:
-    exact = _EXACT_TOKENS.get(lexemes)
-    if exact is not None:
-        return (exact,)
-
-    n = len(lexemes)
-    dp: list[tuple[int, int, str] | None] = [None] * (n + 1)
-    dp[0] = (0, -1, "")
-
-    for start in range(n):
-        state = dp[start]
-        if state is None:
-            continue
-        next_count = state[0] + 1
-        node = _TOKEN_TRIE
-        for end in range(start, n):
-            nxt = node.get(lexemes[end])
-            if nxt is None:
-                break
-            node = nxt
-            token = node.get(_TRIE_END)
-            if token is not None and (dp[end + 1] is None or next_count < dp[end + 1][0]):  # type: ignore[index]
-                dp[end + 1] = (next_count, start, token)
-
-    if dp[n] is None:
-        return None
-
-    tokens: list[str] = []
-    pos = n
-    while pos > 0:
-        _, pos, token = dp[pos]  # type: ignore[misc]
-        tokens.append(token)
-    tokens.reverse()
-    return tuple(tokens)
-
-
-def parse_12sl(text: str) -> tuple[str, ...] | None:
-    """Decompose a statement line into canonical 12SL tokens, or return None."""
-    lexemes = normalize(text)
-    if not lexemes:
-        return None
-    return _parse_lexemes(lexemes)
 
 
 def format_line(tokens: Sequence[str]) -> str:
@@ -239,13 +167,13 @@ def flatten_statements(parsed: Sequence[Sequence[str]]) -> tuple[str, ...]:
 
 
 def group_statements(tokens: Sequence[str]) -> tuple[str, ...]:
-    """Regroup flattened 12SL tokens into complete statement strings in order."""
+    """Group findings for edit comparisons, excluding overall classification."""
     units: list[list[str]] = []
     lvh_criteria: list[list[str]] = []
     prefixes: list[str] = []
 
     for token in tokens:
-        if token in CONNECTOR_TOKENS:
+        if token in CONNECTOR_TOKENS or token in CLASSIFICATION_STATEMENTS:
             continue
         if token in _PREFIX_TOKENS:
             prefixes.append(token)
@@ -332,52 +260,36 @@ def parse_report(value: object) -> tuple[tuple[tuple[str, ...], ...] | None, boo
 
 
 def parse_statement_list(lines: Sequence[str]) -> dict[str, Any]:
-    """Parse stored canonical statement lines into ordered and unordered representations."""
+    """Keep the reported classification separate from ordered and unordered findings."""
     parsed = tuple(tokens for line in lines if (tokens := parse_12sl(line)) is not None)
-    ordered = group_statements(flatten_statements(parsed))
+    tokens = flatten_statements(parsed)
+    ordered = group_statements(tokens)
+    classes = [token for token in tokens if token in CLASSIFICATION_STATEMENTS]
     return {
         "lines": [format_line(line) for line in parsed],
         "ordered": ordered,
         "items": frozenset(ordered),
+        "classification": classes[0] if len(classes) == 1 else None,
     }
 
 
-def _strip_outer_fence(lines: list[str]) -> list[str]:
-    if len(lines) >= 2 and lines[0].startswith("```") and lines[-1] == "```":
-        return lines[1:-1]
-    return lines
-
-
 def parse_response(text: str) -> dict[str, Any]:
-    """Parse an agent's final statement list into canonical 12SL statements."""
+    """Validate the submitted list without substituting the tool's computed class."""
     from eko import DONE_MARKER
+    from toolbox.marquette_12sl.checks import validate_12sl_statements
 
     cleaned = text.rstrip().removesuffix(DONE_MARKER).strip()
-    raw_lines = _strip_outer_fence([line.strip() for line in cleaned.splitlines() if line.strip()])
-
-    parsed: list[tuple[str, ...]] = []
-    unparsed: list[str] = []
-    for line in raw_lines:
-        tokens = parse_12sl(line)
-        if tokens is None:
-            trimmed = _LIST_PREFIX_RE.sub("", line).strip()
-            if trimmed != line:
-                tokens = parse_12sl(trimmed)
-            if tokens is None and trimmed.endswith("."):
-                tokens = parse_12sl(trimmed[:-1].strip())
-        if tokens is None:
-            unparsed.append(line)
-        else:
-            parsed.append(tokens)
-
-    ordered = group_statements(flatten_statements(parsed))
-    items = frozenset(ordered)
+    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    result = parse_statement_list(lines)
+    checked = validate_12sl_statements(lines)
+    if not lines or parse_12sl(lines[-1]) != (result["classification"],):
+        result["classification"] = None
     return {
-        "lines": [format_line(line) for line in parsed],
-        "ordered": ordered,
-        "items": items,
-        "unparsed_lines": unparsed,
-        "valid": bool(items) and not unparsed,
+        **result,
+        "unparsed_lines": checked["invalid_lines"],
+        "suppression_warnings": checked["suppression_warnings"],
+        "findings_valid": checked["findings_valid"],
+        "valid": checked["valid"] and result["classification"] is not None,
     }
 
 

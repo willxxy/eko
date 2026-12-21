@@ -24,7 +24,15 @@ from .prompts import TASK_PROMPT, build_task_query
 
 console = Console(highlight=False)
 PARADIGMS = ("codeact", "freeform")
-DEFAULT_MARQUETTE_TOOLS = ("measurement", "classification", "rules_12sl")
+DEFAULT_MARQUETTE_TOOLS = (
+    "marquette_dsp",
+    "marquette_rhythm",
+    "marquette_conduction",
+    "marquette_hypertrophy",
+    "marquette_infarction_repol",
+    "marquette_validate",
+    "rules_12sl",
+)
 RULES_SOURCE = Path(rules_module.__file__).resolve()
 
 RECORD_FORMAT = (
@@ -207,7 +215,7 @@ def main():
     parser.add_argument("--max-tokens", type=int, default=4096, help="Output tokens per model step")
     parser.add_argument("--paradigm", choices=PARADIGMS, default="codeact")
     add_tool_arguments(parser)
-    parser.set_defaults(delineator="runet", classifier="w2v")
+    parser.set_defaults(delineator="runet", marquette_delineator="marquette", classifier="w2v")
     parser.add_argument("--ecg-image", action=argparse.BooleanOptionalAction, default=True,
                         help="Pass a plotted PNG of the 12-lead ECG (default: True)")
     parser.add_argument("--execution", choices=("sandbox", "local"), default="sandbox")

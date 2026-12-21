@@ -7,7 +7,17 @@ import subprocess
 import sys
 
 from .leads import select_leads
-from .marquette_12sl.tool import TOOL as rules_12sl
+from .marquette_12sl.tool import (
+    MARQUETTE_CONDUCTION,
+    MARQUETTE_DELINEATORS,
+    MARQUETTE_DELINEATOR_ENV,
+    MARQUETTE_DSP,
+    MARQUETTE_HYPERTROPHY,
+    MARQUETTE_INFARCTION_REPOL,
+    MARQUETTE_RHYTHM,
+    MARQUETTE_VALIDATE,
+    TOOL as rules_12sl,
+)
 from .measurements.tool import (
     BENCHMARK_MEASUREMENT, DELINEATORS, DELINEATOR_ENV, Measurement, measurement_tool,
 )
@@ -19,6 +29,12 @@ TOOLS = {
     "classification": classification,
     "delineation": delineation,
     "rules_12sl": rules_12sl,
+    "marquette_dsp": MARQUETTE_DSP,
+    "marquette_rhythm": MARQUETTE_RHYTHM,
+    "marquette_conduction": MARQUETTE_CONDUCTION,
+    "marquette_hypertrophy": MARQUETTE_HYPERTROPHY,
+    "marquette_infarction_repol": MARQUETTE_INFARCTION_REPOL,
+    "marquette_validate": MARQUETTE_VALIDATE,
     "heart_rate": measurement_tool("heart_rate", "heart rate (bpm)"),
     "pr_interval": measurement_tool("pr_interval", "PR interval (ms)"),
     "qrs_duration": measurement_tool("qrs_duration", "QRS duration (ms)"),
@@ -40,6 +56,9 @@ def add_arguments(parser):
                         help=f"Default: {' '.join(DEFAULT_TOOLS)}. Use --tools alone to disable all.")
     parser.add_argument("--delineator", choices=DELINEATORS, default=DELINEATORS[0],
                         help="Measurement delineation: ECG-Agent's neurokit (default) or runet")
+    parser.add_argument("--marquette-delineator", choices=MARQUETTE_DELINEATORS,
+                        default=MARQUETTE_DELINEATORS[0],
+                        help="Marquette 12SL delineation: marquette (default), neurokit, or runet")
     for tool in TOOLS.values():
         tool.add_arguments(parser)
 
@@ -55,13 +74,23 @@ class Toolbox:
         self.delineator = args.delineator
         if self.delineator not in DELINEATORS:
             raise ValueError(f"--delineator must be one of: {', '.join(DELINEATORS)}")
+        self.marquette_delineator = getattr(args, "marquette_delineator", MARQUETTE_DELINEATORS[0])
+        if self.marquette_delineator not in MARQUETTE_DELINEATORS:
+            raise ValueError(
+                f"--marquette-delineator must be one of: {', '.join(MARQUETTE_DELINEATORS)}"
+            )
         leads = select_leads(getattr(args, "leads", None))
         selected = [TOOLS[name] for name in names]
 
         # R-U-Net measurements need the delineation service, even with its prompt hidden.
         services = list(selected)
         self.measuring = any(isinstance(tool, Measurement) for tool in selected)
-        if self.delineator == "runet" and self.measuring and delineation not in services:
+        self.marquette_measuring = any(getattr(tool, "uses_delineator", False) for tool in selected)
+        needs_runet = (
+            (self.delineator == "runet" and self.measuring)
+            or (self.marquette_delineator == "runet" and self.marquette_measuring)
+        )
+        if needs_runet and delineation not in services:
             services.append(delineation)
 
         self.leads = leads
@@ -75,6 +104,8 @@ class Toolbox:
     def start(self, resources, workspace, runtime, *, sandbox):
         _stage((tool for tool, _ in self._tools), runtime)
         environment = {DELINEATOR_ENV: self.delineator} if self.measuring else {}
+        if self.marquette_measuring:
+            environment[MARQUETTE_DELINEATOR_ENV] = self.marquette_delineator
         for tool, state in self._tools:
             values = tool.start(state, resources, workspace, runtime, sandbox=sandbox)
             overlap = environment.keys() & values.keys()

@@ -10,13 +10,25 @@ from . import rules as _rules
 
 MAX_RULES_RETURNED = 25
 
-
-def _base_section(section: str) -> str:
-    return section.split(" (", 1)[0]
-
-
-def _is_helper_rule(rule: dict[str, Any]) -> bool:
-    return rule["statement"].startswith("(")
+# Helper/gate rules attached automatically when any of their dependent rules match.
+_HELPER_RULES: dict[str, frozenset[str]] = {
+    "RHY_EAR_GATE": frozenset({"RHY_EABRAD", "RHY_EAR", "RHY_EATACH"}),
+    "RHY_SINUS_GATE": frozenset({"RHY_MSBRAD", "RHY_SBRAD", "RHY_NSR", "RHY_SRTH", "RHY_STACH"}),
+    "ADULT_S1S2S3_HELPER": frozenset({"ADULT_PULD", "ADULT_PFB", "ADULT_RVH"}),
+    "ADULT_LVH_HELPERS": frozenset({"ADULT_LVH_VOLTAGE", "ADULT_LVH_DEFINITE", "ADULT_BIVH"}),
+    "ADULT_AMI_TESTS": frozenset({"ADULT_AMI", "ADULT_LMI", "ADULT_ASMI_ALMI"}),
+    "ADULT_IMI_PRETESTS": frozenset({"ADULT_IMI_MAFB", "ADULT_IMI", "ADULT_IPMI"}),
+    "ADULT_EREP_TESTS": frozenset({"ADULT_SERYR1"}),
+    "ADULT_INJURY_TESTS": frozenset(
+        {
+            "ADULT_SERYR1",
+            "ADULT_ANTERIOR_INJURY",
+            "ADULT_LATERAL_INJURY",
+            "ADULT_INFERIOR_INJURY",
+            "ADULT_COMBINED_INJURY",
+        }
+    ),
+}
 
 
 def _rule_matches_query(rule: dict[str, Any], needle: str) -> bool:
@@ -88,11 +100,11 @@ def lookup_12sl_rules(
         matched.append(rule)
 
     matched_ids = {rule["id"] for rule in matched}
-    matched_bases = {_base_section(rule["section"]) for rule in matched}
-    expanded = [
-        rule for rule in rules
-        if rule["id"] in matched_ids or (_is_helper_rule(rule) and _base_section(rule["section"]) in matched_bases)
-    ]
+    attached_helpers = {
+        helper_id for helper_id, dependents in _HELPER_RULES.items() if matched_ids & dependents
+    }
+    keep_ids = matched_ids | attached_helpers
+    expanded = [rule for rule in rules if rule["id"] in keep_ids]
 
     if not expanded:
         return "No matching 12SL rules. Call lookup_12sl_rules() with no arguments to list sections and rule IDs."

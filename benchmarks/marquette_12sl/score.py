@@ -7,6 +7,8 @@ agent_vs_software using two views:
     and per-statement edit rate, retention rate (PPV), sensitivity, specificity, and NPV
     with 95% Wilson confidence intervals.
   - Order-dependent: exact ordered statement sequence edit rate.
+
+Both exclude overall classification, scored separately when the reference supplies it.
 """
 
 import argparse
@@ -16,13 +18,12 @@ import math
 from pathlib import Path
 
 from rich.console import Console
-from toolbox.marquette_12sl.rules import CLASSIFICATION_STATEMENTS
 
 from .config import parse_args
 from .data import append, iter_rows, parse_response, parse_statement_list
 
 console = Console(highlight=False)
-CHANGES = ("unchanged", "added_only", "deleted_only", "both", "unparseable")
+CHANGES = ("unchanged", "added_only", "deleted_only", "both", "unparseable", "failed")
 Z_95 = 1.959963984540054
 
 
@@ -44,17 +45,19 @@ def wilson_ci(k: int, n: int, *, z: float = Z_95) -> dict:
     }
 
 
-def _compare(pred: dict, ref: dict, *, valid: bool) -> dict:
+def _compare(pred: dict | None, ref: dict, *, valid: bool, failure: str = "unparseable") -> dict:
     ref_set = ref["items"]
-    ref_cls = ref_set & CLASSIFICATION_STATEMENTS
+    ref_cls = ref["classification"]
+    pred_cls = pred["classification"] if valid and pred is not None else None
+    cls_match = int(pred_cls == ref_cls) if ref_cls is not None else None
 
-    if not valid:
+    if not valid or pred is None:
         return {
-            "change": "unparseable",
+            "change": failure,
             "edited": 1,
             "ordered_exact_match": 0,
             "ordered_edited": 1,
-            "classification_match": 0 if ref_cls else None,
+            "classification_match": cls_match,
             "retained": [],
             "added": [],
             "deleted": [],
@@ -75,8 +78,6 @@ def _compare(pred: dict, ref: dict, *, valid: bool) -> dict:
         change = "deleted_only"
 
     ordered_exact = int(pred["ordered"] == ref["ordered"])
-    pred_cls = pred_set & CLASSIFICATION_STATEMENTS
-    cls_match = int(pred_cls == ref_cls) if ref_cls else None
 
     return {
         "change": change,
@@ -105,15 +106,27 @@ def score_row(response: dict) -> dict:
     }
 
     if response.get("status") != "ok" or not response.get("response"):
-        return {**base, "status": "missing_response"}
+        result = {**base, "status": "missing_response"}
+        if ph is not None:
+            result["agent_vs_physician"] = _compare(None, ph, valid=False, failure="failed")
+        if sw is not None:
+            result["agent_vs_software"] = _compare(None, sw, valid=False, failure="failed")
+        if sw is not None and ph is not None:
+            result["software_vs_physician"] = _compare(sw, ph, valid=True)
+            result["software_group"] = (
+                "unchanged" if result["software_vs_physician"]["change"] == "unchanged" else "edited"
+            )
+        return result
 
     pred = parse_response(response["response"])
-    valid = pred["valid"]
+    valid = pred["findings_valid"]
+    status = "ok" if pred["valid"] else "invalid_classification"
     result = {
         **base,
-        "status": "ok" if valid else "unparseable",
+        "status": status if valid else "unparseable",
         "predicted_statements": pred["lines"],
         "unparsed_lines": pred["unparsed_lines"],
+        "suppression_warnings": pred["suppression_warnings"],
     }
     if ph is not None:
         result["agent_vs_physician"] = _compare(pred, ph, valid=valid)
@@ -129,23 +142,24 @@ def score_row(response: dict) -> dict:
 
 def summarize_pair(rows: list[dict], pair_key: str) -> dict:
     """Aggregate report-level (order-independent + order-dependent) and per-statement EHJ-DH metrics."""
-    eligible = [row for row in rows if row["status"] != "missing_response" and pair_key in row]
+    eligible = [row for row in rows if pair_key in row]
+    comparisons = [row[pair_key] for row in eligible]
+    change_counts = Counter(c["change"] for c in comparisons)
     entry = {
         "cases": len(rows),
-        "answered": len(eligible),
-        "unparseable": sum(row["status"] == "unparseable" for row in eligible),
+        "evaluated": len(eligible),
+        "failed": change_counts["failed"],
+        "unparseable": change_counts["unparseable"],
     }
     if not eligible:
         return entry
 
-    comparisons = [row[pair_key] for row in eligible]
     n = len(comparisons)
-    change_counts = Counter(c["change"] for c in comparisons)
     edited = sum(c["edited"] for c in comparisons)
     ordered_edited = sum(c["ordered_edited"] for c in comparisons)
     cls_scores = [c["classification_match"] for c in comparisons if c["classification_match"] is not None]
 
-    valid_comparisons = [c for c in comparisons if c["change"] != "unparseable"]
+    valid_comparisons = [c for c in comparisons if c["change"] not in ("unparseable", "failed")]
     n_valid = len(valid_comparisons)
     stmt_counts: dict[str, Counter[str]] = {}
     for c in valid_comparisons:
@@ -206,26 +220,27 @@ def _print_group(label: str, group: dict) -> None:
     console.print(f"[bold]{label}[/bold]")
     for pair_key in ("agent_vs_physician", "software_vs_physician", "agent_vs_software"):
         entry = group[pair_key]
-        if not entry["answered"]:
+        if not entry["evaluated"]:
             continue
         cls_text = (
             f", cls {_fmt_rate(entry['classification_accuracy'])}"
             if entry["classification_accuracy"] is not None
             else ""
         )
-        unp_text = (
-            f", {entry['unparseable']} unparseable"
-            if pair_key != "software_vs_physician" and entry["unparseable"]
-            else ""
-        )
+        fail_parts = []
+        if entry["failed"]:
+            fail_parts.append(f"{entry['failed']} failed")
+        if entry["unparseable"]:
+            fail_parts.append(f"{entry['unparseable']} unparseable")
+        fail_text = f", {', '.join(fail_parts)}" if fail_parts else ""
         ch = entry["change_types"]
         console.print(
-            f"  {pair_key:<22} {entry['answered']}/{entry['cases']} | "
+            f"  {pair_key:<22} {entry['evaluated']}/{entry['cases']} | "
             f"edit(set) {_fmt_rate(entry['edit_rate'])}, "
             f"edit(ord) {_fmt_rate(entry['ordered_edit_rate'])} | "
             f"unch={ch['unchanged']['k']} add={ch['added_only']['k']} "
             f"del={ch['deleted_only']['k']} both={ch['both']['k']}"
-            f"{cls_text}{unp_text}",
+            f"{cls_text}{fail_text}",
             markup=False,
         )
 
